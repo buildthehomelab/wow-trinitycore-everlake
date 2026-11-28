@@ -46,6 +46,13 @@
 // Fel Ancient stands behind Prismatic Doors (555247). Live opens them through Grindle Firespark, who has no spawn in our
 // data, so the doors open when the three bosses of the city squares (Arcane Anomaly, Arcanic Enigma, Unstable Sentinel) are
 // dead (INFERRED).
+//
+// Lyn the Ignored is the hidden boss (ForeverDB.net SpecialQuests "lyn-the-ignored"): she has no standing spawn and appears when a
+// player burns the Tome of Dalaran (275989) in the Summoning Circle (665209). The tome's use needs the Ritual Circle aura
+// (1303315, client PlayerCondition 159724 on the item); live gives it server-side, so here every player within
+// CodRitualCircleRadius of the circle gets it, and loses it on stepping out. The tome casts Ritual burn (1303304), whose first
+// effect sends event 105218 (client SpellEffect 1329296): ProcessEvent summons Lyn on the circle, once per instance until she is
+// dead. The radius, Lyn's spot (her old standing spawn) and her corpse time are INFERRED.
 
 #include "WorldSession.h"
 #include "ScriptMgr.h"
@@ -104,7 +111,8 @@ enum ClassicCityOfDalaranObjects : uint32
     GO_COD_SEWER_GRATE = 656283,
     GO_COD_PORTAL_TO_PARLOR = 656243,
     GO_COD_PORTAL_FROM_PARLOR = 656320,
-    GO_COD_CITY_DOOR = 665036
+    GO_COD_CITY_DOOR = 665036,
+    GO_COD_SUMMONING_CIRCLE = 665209
 };
 
 enum ClassicCityOfDalaranItems : uint32
@@ -139,13 +147,19 @@ enum ClassicCityOfDalaranSpells : uint32
     SPELL_COD_MASS_POLYMORPH = 1303598,
     SPELL_COD_EVOCATION = 1303599,
     SPELL_COD_ARCANE_EXPLOSION = 1304398,   // live: the Shade's 10 yd blast
-    SPELL_COD_SLOW = 1303350                // live: the Shade slows everyone within 20 yd
+    SPELL_COD_SLOW = 1303350,               // live: the Shade slows everyone within 20 yd
+    SPELL_COD_RITUAL_CIRCLE = 1303315       // dummy aura the Tome of Dalaran's use needs (PlayerCondition 159724)
 };
+
+constexpr uint32 EVENT_COD_RITUAL_BURN = 105218;    // Ritual burn (1303304) effect 0, Send Event
 
 // INFERRED landing spots (no sniff): on the navmesh, each one checked with dungeon_reach_check
 constexpr Position CodSewerLanding = { 309.8f, 384.0f, 67.5f, 3.90f };
 constexpr Position CodParlorLanding = { 440.0f, 360.0f, 294.0f, 6.05f };
 constexpr Position CodParlorExitLanding = { 424.0f, 372.0f, 129.1f, 3.80f };
+constexpr Position CodLynSummon = { 226.93f, 175.73f, 59.29f, 0.0f };   // her old standing spawn, 4 yd from the circle (INFERRED)
+constexpr float CodRitualCircleRadius = 5.0f;       // INFERRED: the circle model is small (scale 0.5)
+constexpr uint32 CodRitualCircleCheckMs = 1000;
 
 constexpr float CodGrateKeyRange = 40.0f;
 constexpr float CodShadeRoomRadius = 32.0f;         // the Parlor is about 48 x 41 yd; leaving it resets the Shade (guides)
@@ -222,11 +236,16 @@ public:
         ClassicDungeonEncounterTracker _encounterTracker{ *this, ClassicCityOfDalaranBossEntries };
         std::vector<ObjectGuid> _felAncientDoors;
         std::vector<ObjectGuid> _cityDoors;
+        ObjectGuid _summoningCircle;
+        ObjectGuid _lyn;
+        uint32 _ritualCircleCheck = 0;
 
         void OnCreatureCreate(Creature* creature) override
         {
             InstanceScript::OnCreatureCreate(creature);
             _encounterTracker.OnCreatureCreate(creature);
+            if (creature->GetEntry() == NPC_COD_LYN)
+                _lyn = creature->GetGUID();
         }
 
         void OnCreatureRemove(Creature* creature) override
@@ -242,7 +261,9 @@ public:
             // cannot find it yet: a door made while its bosses are already dead (a respawn, or the grid loading after a restart) was
             // never opened. The city door is opened here on the object itself; a Prismatic Door cannot be deleted in the middle of
             // being added, so Update() removes it on the next map tick.
-            if (go->GetEntry() == GO_COD_PRISMATIC_DOOR_FEL_ANCIENT)
+            if (go->GetEntry() == GO_COD_SUMMONING_CIRCLE)
+                _summoningCircle = go->GetGUID();
+            else if (go->GetEntry() == GO_COD_PRISMATIC_DOOR_FEL_ANCIENT)
                 _felAncientDoors.push_back(go->GetGUID());
             else if (go->GetEntry() == GO_COD_CITY_DOOR)
             {
@@ -262,6 +283,46 @@ public:
             _encounterTracker.Update(diff);
             if (!_felAncientDoors.empty() && SquareBossesDone())
                 UpdateFelAncientDoors();
+            _ritualCircleCheck += diff;
+            if (_ritualCircleCheck >= CodRitualCircleCheckMs)
+            {
+                _ritualCircleCheck = 0;
+                UpdateRitualCircle();
+            }
+        }
+
+        // Players standing in the Summoning Circle carry the Ritual Circle aura, which lets them use the Tome of Dalaran.
+        void UpdateRitualCircle()
+        {
+            GameObject* circle = _summoningCircle.IsEmpty() ? nullptr : instance->GetGameObject(_summoningCircle);
+            for (MapReference const& ref : instance->GetPlayers())
+            {
+                Player* player = ref.GetSource();
+                if (!player)
+                    continue;
+                bool const inCircle = circle && player->IsAlive() && player->GetExactDist(circle) <= CodRitualCircleRadius;
+                if (inCircle && !player->HasAura(SPELL_COD_RITUAL_CIRCLE))
+                    player->CastSpell(player, SPELL_COD_RITUAL_CIRCLE, true);
+                else if (!inCircle && player->HasAura(SPELL_COD_RITUAL_CIRCLE))
+                    player->RemoveAurasDueToSpell(SPELL_COD_RITUAL_CIRCLE);
+            }
+        }
+
+        void OnPlayerLeave(Player* player) override
+        {
+            InstanceScript::OnPlayerLeave(player);
+            player->RemoveAurasDueToSpell(SPELL_COD_RITUAL_CIRCLE);
+        }
+
+        // Ritual burn: Lyn the Ignored rises on the circle, unless she is already up or dead in this instance.
+        void ProcessEvent(WorldObject* /*obj*/, uint32 eventId, WorldObject* /*invoker*/) override
+        {
+            if (eventId != EVENT_COD_RITUAL_BURN || GetBossState(CCOD_ENC_LYN) == DONE)
+                return;
+            if (Creature* lyn = _lyn.IsEmpty() ? nullptr : instance->GetCreature(_lyn))
+                if (lyn->IsAlive())
+                    return;
+            instance->SummonCreature(NPC_COD_LYN, CodLynSummon);
         }
 
         bool SetBossState(uint32 id, EncounterState state) override
@@ -276,11 +337,12 @@ public:
             return true;
         }
 
-        // The round door at the top of the sewer hill (665036) leads from the Underbelly up to the city: it opens once both sewer
-        // bosses, Atrexis and Lyn, are dead (INFERRED: no live data on what opens it; the guides do the sewers first).
+        // The round door at the top of the sewer hill (665036) leads from the Underbelly up to the city: it opens once Atrexis is
+        // dead (INFERRED: no live data on what opens it; the guides do the sewers first). Lyn is optional: she only comes when
+        // summoned, so she does not hold the door.
         bool SewerBossesDone() const
         {
-            return GetBossState(CCOD_ENC_ATREXIS) == DONE && GetBossState(CCOD_ENC_LYN) == DONE;
+            return GetBossState(CCOD_ENC_ATREXIS) == DONE;
         }
 
         void UpdateCityDoors()
@@ -945,7 +1007,7 @@ struct classic_go_cod_portal_to_parlor : public GameObjectAI
     }
 };
 
-// The round door from the sewers up to the city (665036): says why it is shut until Atrexis and Lyn are dead.
+// The round door from the sewers up to the city (665036): says why it is shut until Atrexis is dead.
 struct classic_go_cod_city_door : public GameObjectAI
 {
     classic_go_cod_city_door(GameObject* go) : GameObjectAI(go) { }
@@ -955,12 +1017,12 @@ struct classic_go_cod_city_door : public GameObjectAI
         if (me->GetGoState() == GO_STATE_ACTIVE)
             return true;                // already open
         InstanceScript* instance = me->GetInstanceScript();
-        bool const done = instance && instance->GetBossState(CCOD_ENC_ATREXIS) == DONE && instance->GetBossState(CCOD_ENC_LYN) == DONE;
+        bool const done = instance && instance->GetBossState(CCOD_ENC_ATREXIS) == DONE;
         if (done || player->IsGameMaster())
             me->SetGoState(GO_STATE_ACTIVE);
         else
-            CodSay(player, "The way up is sealed until Atrexis and Lyn are defeated.",
-                "Путь наверх закрыт, пока не побеждены Атрексий и Лин.");
+            CodSay(player, "The way up is sealed until Atrexis is defeated.",
+                "Путь наверх закрыт, пока не побеждён Атрексий.");
         return true;
     }
 };

@@ -1,6 +1,7 @@
 // CityOfDalaranScript - City of Dalaran (Forever, map 2959, levels 28-33).
-// The Sewer Grate lands the party at the sewer start (310,384). Two sewer bosses first (Atrexis, then Lyn below him); the door to
-// the city opens once both are dead (classic_instance_city_of_dalaran.cpp). In the city the three square bosses (Arcane Anomaly,
+// The Sewer Grate lands the party at the sewer start (310,384). Atrexis first; the door to the city opens once he is dead
+// (classic_instance_city_of_dalaran.cpp). Lyn the Ignored, below him, only comes when a player burns the Tome of Dalaran in her
+// circle, so bots leave her out. In the city the three square bosses (Arcane Anomaly,
 // Arcanic Enigma, Unstable Sentinel) open the Prismatic Doors to Fel Ancient, and Mana Devourer plus Fel Ancient open the portal
 // up to the Shade of the Archmage.
 //
@@ -35,7 +36,6 @@ public:
         // city, where the climb from the sewers comes out (INFERRED: no live route data).
         a.bosses = {
             247126,   // Atrexis the Grave Knight (sewers)
-            247032,   // Lyn the Ignored (sewers, below Atrexis)
             246008,   // Mana Devourer
             245999,   // Arcane Anomaly (city square)
             246016,   // Arcanic Enigma (city square)
@@ -47,7 +47,6 @@ public:
         // Violet Chamber, since no navmesh joins his room to the city.
         a.progression_waypoints = {
             { 235.0f, 313.0f, 58.6f },    // Atrexis the Grave Knight
-            { 226.9f, 175.7f, 59.3f },    // Lyn the Ignored
             { 93.9f, 353.7f, 98.6f },     // Mana Devourer
             { 71.5f, 224.6f, 108.1f },    // Arcane Anomaly
             { 346.9f, 182.8f, 89.6f },    // Arcanic Enigma
