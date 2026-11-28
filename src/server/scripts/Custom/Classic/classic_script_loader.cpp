@@ -59,6 +59,7 @@ void AddSC_classic_boss_twinemperors();
 void AddSC_classic_boss_cthun();
 void AddSC_classic_zulgurub_trash();
 void AddSC_classic_instance_zulgurub();
+void AddSC_classic_zulgurub_edge_of_madness();
 void AddSC_classic_boss_venoxis();
 void AddSC_classic_boss_renataki();
 void AddSC_classic_boss_marli();
@@ -277,6 +278,7 @@ void AddClassicScripts()
     AddSC_classic_boss_cthun();
     AddSC_classic_zulgurub_trash();
     AddSC_classic_instance_zulgurub();
+    AddSC_classic_zulgurub_edge_of_madness();
     AddSC_classic_boss_venoxis();
     AddSC_classic_boss_renataki();
     AddSC_classic_boss_marli();
