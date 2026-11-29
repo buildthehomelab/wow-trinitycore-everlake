@@ -21,6 +21,11 @@ public:
     uint32_t  map_id() const override { return 2959; }
     char const* name() const override { return "cityofdalaran"; }
 
+    // Lyn the Ignored (247032) is summoned by the Tome of Dalaran's Ritual burn, which no bot carries, so her encounter stays
+    // NOT_STARTED in a bot run. Declared event-summoned so a clear of the other seven reads as a full clear (as Shadowfang
+    // Keep's Apothecary Hummel); a party that does summon and kill her still counts her.
+    std::vector<uint32_t> event_summoned_bosses() const override { return { 247032 }; }
+
     DungeonAdvice get_advice(BotSnapshotView const& /*s*/) const override
     {
         DungeonAdvice a;
@@ -31,7 +36,7 @@ public:
             269134,   // Kirin Tor Necromancer (Raise Dead)
             255072,   // Dark Caster (Heal)
         };
-        // The order of the 0048 route: the shortest walk on the 2959 navmesh that the doors allow (the sewer bosses first; Fel
+        // The order of the 0048 route: the shortest walk on the 2959 navmesh that the doors allow (Atrexis first; Fel
         // Ancient after the three city squares; the portal last), about 1830 y. Mana Devourer has no door, so he comes first in the
         // city, where the climb from the sewers comes out (INFERRED: no live route data).
         a.bosses = {

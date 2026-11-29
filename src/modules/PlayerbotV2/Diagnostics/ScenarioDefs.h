@@ -249,9 +249,9 @@ inline constexpr DungeonRow kDungeons[] = {
     { "rfk_aggem",            "Razorfen Kraul: level 31 party to Aggem Thorncurse",        47,   1942.27f,   1544.23f,    83.3055f,  75.f, 31,  4424, "Aggem Thorncurse",   20 },
     { "gnomeregan_electrocutioner", "Gnomeregan: level 32 party to Electrocutioner 6000", 90, -329.098f, -3.20722f, -152.851f, 170.f, 32, 6235, "Electrocutioner 6000", 30 },
     // City of Dalaran (Forever, map 2959): the Sewer Grate lands the party at the sewer start next to Rexxie Copperclutch
-    // (classic_instance_city_of_dalaran.cpp CodSewerLanding); the two sewer bosses first, the city opens after both.
+    // (classic_instance_city_of_dalaran.cpp CodSewerLanding); Atrexis first, the city opens after him. Lyn the Ignored has no row:
+    // she is summoned by burning the Tome of Dalaran in the Summoning Circle, which no bot carries.
     { "cod_atrexis",          "City of Dalaran: level 33 party to Atrexis the Grave Knight", 2959, 309.8f, 384.0f, 67.5f, 223.f, 33, 247126, "Atrexis the Grave Knight", 25 },
-    { "cod_lyn",              "City of Dalaran: level 33 party to Lyn the Ignored", 2959, 309.8f, 384.0f, 67.5f, 223.f, 33, 247032, "Lyn the Ignored", 25 },
     { "smlibrary_loksey",     "Scarlet Monastery Library: level 33 party to Houndmaster Loksey", 189, 253.672f, -206.624f, 18.6773f, 270.f, 33, 3974, "Houndmaster Loksey", 20 },
     // The same run at level 36, the Library's own level: a failure at 33 that passes here is the low end of the level range, not a bot bug.
     { "smlibrary_loksey36",   "Scarlet Monastery Library: level 36 party to Houndmaster Loksey", 189, 253.672f, -206.624f, 18.6773f, 270.f, 36, 3974, "Houndmaster Loksey", 20 },
@@ -1531,7 +1531,8 @@ inline std::vector<ScenarioDef> const& ScenarioCatalogue()
                               { "durgen", 261319, 319.29f, -2.31f, 501.55f } };
             v.push_back(std::move(d));
         }
-        // City of Dalaran (Forever, map 2959), the sewer landing to the Shade of the Archmage: Atrexis and Lyn in the sewers, then up
+        // City of Dalaran (Forever, map 2959), the sewer landing to the Shade of the Archmage: Atrexis in the sewers (Lyn the Ignored is
+        // summoned by the Tome of Dalaran, which no bot carries, so she is not a checkpoint), then up
         // into the city to Mana Devourer, the three square bosses (Arcane Anomaly, Arcanic Enigma, Unstable Sentinel), Fel Ancient behind
         // the Prismatic Doors, and through the Portal To the Violet Chamber to the Shade (the 0048 route and CityOfDalaranScript's order).
         // Bot-led, at 33 (the Shade's level).
@@ -1544,7 +1545,6 @@ inline std::vector<ScenarioDef> const& ScenarioCatalogue()
             d.full_clear = true;
             // Staging spots: crumbs of the 0048 route 30-50 y of walk before each boss; the Shade's is where the portal lands.
             d.checkpoints = { { "atrexis", 247126, 214.87f, 342.47f, 64.55f },
-                              { "lyn", 247032, 236.27f, 221.78f, 64.11f },
                               { "devourer", 246008, 128.80f, 337.42f, 101.80f },
                               { "anomaly", 245999, 120.18f, 223.96f, 106.16f },
                               { "enigma", 246016, 326.36f, 198.89f, 90.80f },
