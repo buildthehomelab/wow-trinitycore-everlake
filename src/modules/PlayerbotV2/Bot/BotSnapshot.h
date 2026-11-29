@@ -14,6 +14,7 @@
 #include "OwnerPicks.h"
 #include "Raid/RaidOrder.h"
 #include "Quest/CompanionQuest.h"   // CompanionQuestState (companion_quest)
+#include "Quest/QuestTactics.h"     // QuestTacticState (quest_tactics)
 #include <algorithm>
 #include <array>
 #include <string>
@@ -204,6 +205,10 @@ struct QuestEntry
     // quest can never yield a reward and only poisons the picker. See
     // IsBotJunkQuest in BotSnapshotBuilder.cpp.
     bool   unturnable = false;
+    // Quest tactics (Bot/Quest/QuestTactics.h), both only while the quest is not done yet: a `skip` row, and a group quest (row or
+    // QuestInfo Group / Raid) held by a bot with no group. The picker leaves both; idle:quest_abandon_unachievable drops them.
+    bool   tactic_skip = false;
+    bool   tactic_solo_leaves = false;
     // Quest::SourceItemId — the item granted by the questgiver on
     // accept (e.g. "Soldier's Bandage" for Northshire's heal-the-
     // wounded quest). Drives the "use quest item on friendly NPC"
@@ -2966,6 +2971,9 @@ struct BotSnapshot
     // What a companion does with its owner's quests (accept / turn in / share / quest objects). Built by
     // CompanionQuest::BuildState on the world thread; empty for a bot that is not grouped with its owner.
     CompanionQuestState companion_quest{};
+    // Per-quest tactics of the quests in the bot's log (kill first, weaken then use an item) and the escort NPC it walks with.
+    // Built by QuestTactics::BuildState on the world thread (Bot/Quest/QuestTactics.h).
+    QuestTacticState quest_tactics{};
 
     // Open-gossip snapshot. When the bot has emitted interact_with_npc and
     // the server has populated PlayerTalkClass with a menu, the builder
@@ -3184,6 +3192,7 @@ struct BotSnapshot
         group.reset();
         quest_log.reset();
         companion_quest.reset();
+        quest_tactics.reset();
         gossip.reset();
         quest_discovery.reset();
         loot.reset();

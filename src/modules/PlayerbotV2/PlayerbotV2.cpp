@@ -66,6 +66,7 @@
 #include "Bot/AddonHint.h"
 #include "Bot/BotTextMgr.h"
 #include "Bot/BotPlaceNotes.h"
+#include "Bot/Quest/QuestTactics.h"
 #include "Api/BotLanguage.h"
 #include "Chat.h"
 #include "Bot/BotIntent.h"
@@ -927,6 +928,8 @@ void Module::Init()
     BotTextMgr::instance().Load();
     // Per-dungeon / raid notes for the bots' chat model (shared DB, migration 0065). World thread only.
     BotPlaceNotes::Load();
+    // Per-quest tactics (shared DB, migration 0068): skip / group / kill first / use at hp / notes. Thread-safe lookups.
+    QuestTactics::Load();
     // Which language each player reads the bots' replies in (Api/BotLanguage.h).
     BotLanguage::Load();
 

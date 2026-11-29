@@ -22305,6 +22305,7 @@ void DispatchIdle(BotAI& ai,
         bool const exempt = ::Playerbot::Pool::IsScenarioBot(s.guid().GetCounter()) || s.has_owner_character() || s.in_group() || s.in_battleground() || s.is_in_instance() || s.on_transport()
             || s.is_mounted() || s.is_swimming() || s.in_combat() || s.is_casting() || s.hp_pct() < 70
             || Classic::IsEating(s) || Classic::IsDrinking(s)   // a meal or a mana drink is a reason to stand
+            || s.raw().quest_tactics.escort_valid               // so is waiting by an escort NPC at one of its stops (idle:quest_escort)
             || (ai.last_rule_fired() && (std::strcmp(ai.last_rule_fired(), "idle:inn_rest") == 0            // resting at the inn is a reason to stand
                                          || std::strcmp(ai.last_rule_fired(), "idle:mailbox") == 0        // and standing at a mailbox
                                          || std::strcmp(ai.last_rule_fired(), "idle:town_linger") == 0    // or at the place of a town errand

@@ -90,6 +90,7 @@
 #include "Bot/BotPersonality.h"
 #include "Bot/BotTextMgr.h"
 #include "Bot/BotPlaceNotes.h"
+#include "Bot/Quest/QuestTactics.h"
 #include "Api/BotLanguage.h"
 #include "Bot/BotRng.h"
 #include "Session/BotSessionMgr.h"
@@ -3434,6 +3435,8 @@ public:
         Playerbot::BotPlaceNotes::Load();
         handler->PSendSysMessage("dungeon / raid notes: %u loaded", uint32(Playerbot::BotPlaceNotes::Count()));
         handler->PSendSysMessage("dungeon tactics: %u loaded", uint32(Playerbot::Services::Dungeons().LoadPlaceTactics()));
+        Playerbot::QuestTactics::Load();
+        handler->PSendSysMessage("quest tactics: %u loaded", uint32(Playerbot::QuestTactics::Count()));
         handler->PSendSysMessage("%s", Playerbot::Services::Config().effective_summary().c_str());
         return true;
     }

@@ -6,6 +6,7 @@
 #include "BotConversation.h"
 #include "BotIntent.h"
 #include "BotPlaceNotes.h"
+#include "Quest/QuestTactics.h"
 #include "../Services.h"
 #include "../Threading/IntentQueue.h"
 #include "../Util/ConfigReader.h"
@@ -13,6 +14,8 @@
 #include "Log.h"
 #include "GameTime.h"
 #include "Map.h"
+#include "ObjectMgr.h"
+#include "QuestDef.h"
 #include "Player.h"
 #include "Util.h"
 
@@ -251,6 +254,20 @@ std::string BuildFacts(Player* bot, V2::ConversationContext const& ctx, BotChatM
         p += " Right now you are " + ctx.activity + ".";
     if (!ctx.quest_title.empty())
         p += " One quest in your log is \"" + ctx.quest_title + "\".";
+    // What a player who has done them knows about the quests in the log (quest tactics `note` rows, Bot/Quest/QuestTactics.h): two at
+    // most, to keep the prompt short.
+    if (Services::Config().chat_model().place_notes)
+    {
+        int said = 0;
+        for (uint16 slot = 0; slot < MAX_QUEST_LOG_SIZE && said < 2; ++slot)
+            if (uint32 const qid = bot->GetQuestSlotQuestId(slot))
+                if (std::string const note = QuestTactics::NoteFor(qid); !note.empty())
+                    if (Quest const* q = sObjectMgr->GetQuestTemplate(qid))
+                    {
+                        p += " About your quest \"" + q->GetLogTitle() + "\": " + note;
+                        ++said;
+                    }
+    }
     if (!ctx.guild_name.empty())
         p += " Your guild is <" + ctx.guild_name + ">.";
     if (!ctx.professions.empty())

@@ -1676,6 +1676,7 @@ Playerbot.Chatter.BotCooldownMs   = 60000
 #   PlaceNotes       1 = a bot inside a dungeon, raid or battleground also gets that map's note: its bosses in order, doors and keys, the
 #                    fights that wipe groups (table playerbot_v2_place_note in Playerbot.SharedDatabase, one row per map id;
 #                    `.playerbot reload` reads edited rows without a restart). The bot bridge's "prompt" carries it too.
+#                    It also adds the `note` rows of the quests in the bot's log (playerbot_v2_quest_tactic), two at most.
 Playerbot.ChatModel.Enable          = 0
 Playerbot.ChatModel.Whispers        = 1
 Playerbot.ChatModel.Party           = 1

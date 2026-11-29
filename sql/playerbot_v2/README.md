@@ -28,6 +28,7 @@ Applied in ascending numeric order; each file records itself in
 - `0065_place_notes.sql` — (shared DB) `playerbot_v2_place_note`: per-dungeon / raid / battleground / arena notes (bosses in order, doors, the fights that wipe groups, the objective) added to the bots' chat-model instructions inside that map (Bot/BotPlaceNotes.h). Numbered past upstream forever-bots' 0063-0064
 - `0066_place_tactics.sql` — (shared DB) `playerbot_v2_place_tactic`: hand-written per-dungeon tactics merged into the bots' dungeon advice (kill first, interrupt, cc, avoid_aura, ignore, pull_alone, pull_back spots): pull-back spots for the crowded rooms of every classic and Forever dungeon, and kill-first / cc / pull-alone rows from the Wowhead Forever dungeon guides
 - `0067_excavation_ruins_scholomance_routes.sql` — (shared DB) dungeon routes for Excavation Site: Wetlands (map 2998), Ruins of Lordaeron (map 2999) and Scholomance (map 289), built from their navmesh with mmap_probe
+- `0068_quest_tactics.sql` — (shared DB) `playerbot_v2_quest_tactic`: per-quest tactics for the bots (skip, group, solo, kill_first, use_at_hp, note; Bot/Quest/QuestTactics.h), with kill-first rows for the healers of 27 classic quest camps (28 rows)
 
 ## Discipline
 - Never edit a numbered migration after it ships. Add a new one to amend.
