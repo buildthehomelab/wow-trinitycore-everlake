@@ -1801,6 +1801,7 @@ class TC_GAME_API Player final : public Unit, public GridObject<Player>
         bool SatisfyQuestMonth(Quest const* qInfo, bool msg) const;
         bool SatisfyQuestSeasonal(Quest const* qInfo, bool msg) const;
         bool SatisfyQuestExpansion(Quest const* qInfo, bool msg) const;
+        bool SatisfyQuestLibraryBooks(Quest const* qInfo) const;
         bool GiveQuestSourceItem(Quest const* quest);
         bool TakeQuestSourceItem(uint32 questId, bool msg);
         bool GetQuestRewardStatus(uint32 quest_id) const;
