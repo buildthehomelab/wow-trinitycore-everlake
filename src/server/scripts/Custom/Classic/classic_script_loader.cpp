@@ -208,6 +208,7 @@ void AddSC_classic_world_buffs();
 void AddSC_classic_world_event_scourge_invasion();
 void AddSC_classic_npcs_special();
 void AddSC_classic_go_scripts();
+void AddSC_classic_legacy_of_valor();
 void AddSC_classic_spell_scripts();
 void AddSC_classic_dbscript_spells();
 void AddSC_classic_forever_quest_mechanics();
@@ -427,6 +428,7 @@ void AddClassicScripts()
     AddSC_classic_world_event_scourge_invasion();
     AddSC_classic_npcs_special();
     AddSC_classic_go_scripts();
+    AddSC_classic_legacy_of_valor();
     AddSC_classic_spell_scripts();
     AddSC_classic_dbscript_spells();
     AddSC_classic_forever_quest_mechanics();
