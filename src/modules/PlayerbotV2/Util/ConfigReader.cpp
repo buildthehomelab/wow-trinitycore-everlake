@@ -387,6 +387,13 @@ void ConfigReader::apply_from_loaded_config()
     addon_hint_enabled_       = c.GetBoolDefault("Playerbot.AddonHint.Enable", false, true);
     addon_hint_delay_sec_     = uint32(std::clamp<int64_t>(c.GetIntDefault("Playerbot.AddonHint.DelaySec", 30, true), 5, 600));
     addon_hint_url_           = c.GetStringDefault("Playerbot.AddonHint.Url", addon_hint_url_, true);
+    ping_react_               = c.GetBoolDefault("Playerbot.Ping.React", true, true);
+    ping_send_                = c.GetBoolDefault("Playerbot.Ping.Send", true, true);
+    ping_send_gap_ms_         = uint32(std::clamp<int64_t>(c.GetIntDefault("Playerbot.Ping.SendGapMs", 3000, true), 500, 60000));
+    ping_warning_zone_ms_     = uint32(std::clamp<int64_t>(c.GetIntDefault("Playerbot.Ping.WarningZoneSec", 15, true), 1, 120)) * 1000u;
+    ping_warning_zone_yd_     = std::clamp(float(c.GetFloatDefault("Playerbot.Ping.WarningZoneYd", 8.0f, true)), 2.0f, 30.0f);
+    ping_heal_focus_ms_       = uint32(std::clamp<int64_t>(c.GetIntDefault("Playerbot.Ping.HealFocusSec", 6, true), 0, 60)) * 1000u;
+    ping_low_mana_pct_        = uint32(std::clamp<int64_t>(c.GetIntDefault("Playerbot.Ping.LowManaPct", 20, true), 0, 100));
     bhv_pull_discipline_      = c.GetBoolDefault("Playerbot.Behavior.PullDiscipline", true, true);
     bhv_solo_flee_            = c.GetBoolDefault("Playerbot.Behavior.SoloFlee", true, true);
     bhv_druid_heal_form_      = c.GetBoolDefault("Playerbot.Behavior.DruidHealForm", true, true);

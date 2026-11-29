@@ -152,6 +152,27 @@ from the bot.
 | `focus heal <name>, <name>` / `focus heal me` / `focus heal off` | yes | no | A healer heals only those group members and itself until `focus heal off` (relog clears it). Bare `focus heal` says who it is on. |
 | `aoe on\|off` (bare `aoe` toggles), `aoe_all on\|off` | yes | no | Off: the bot casts no spell that hits more than one enemy (area and cone spells, damaging ground areas such as Blizzard or Consecration, chained spells such as Chain Lightning, Multi-Shot or Cleave, Magma and Fire Nova Totem) until on. `aoe_all` sets every bot of the group. Memory only; `clearprefs` turns it on again. |
 
+### Pings (the ping wheel, G key)
+
+Your group pings are orders for your bots (`Playerbot.Ping.React`):
+
+| Ping | On | What your bots do |
+|---|---|---|
+| Attack, Assist | a mob | Attack it (it also comes off your ignore list). |
+| Assist | a group member | While that member is hurt, healers heal only that member and the tanks for 6 s (`HealFocusSec`); tanks and damage dealers attack the mob hitting that member. |
+| Warning, Not a threat | a mob | No bot attacks it until it attacks your group (2 minutes at most; ping Attack or Threat on it to undo). |
+| Threat | a mob | Your tanks go for it and taunt it; with no tank of yours, every bot does. |
+| Warning | the ground (dungeon or raid) | Bots step out of that spot, 8 yards round it, for 15 s (`WarningZoneYd`, `WarningZoneSec`). |
+| On my way | the ground | Bots fall back to that spot. |
+| any | the ground, after the Positions tab's At cursor | That spot is where the shape goes. |
+
+In a dungeon or raid, bots also ping for the real players in their group (`Playerbot.Ping.Send`): the tank pings Attack on the mob it pulls, a bot that is not
+the tank pings Threat on a mob that is hitting it, and a healer below 20% mana in a fight pings Warning on itself, with its health and mana
+in chat (`LowManaPct`). At most one bot ping per group every 3 s (`SendGapMs`); the group's "restrict pings" setting applies to bots too.
+
+`pings off` (party chat or a whisper to a bot) turns both off for you alone, `pings on` turns them back on, and a bare `pings`
+whispered to a bot says which you have. A restart puts everyone back on.
+
 ### Questions and housekeeping (OwnerCommands)
 
 | Order | Whisper | Group | What the bot answers |
@@ -416,6 +437,9 @@ Defaults are those of `conf/playerbot.conf.dist`. Behaviour switches are read wh
 **Battlegrounds**: `Playerbot.Bg.AutoSeed.Matches` 0, `Playerbot.Bg.AutoJoin` 0, `Playerbot.Bg.MakeRoomForPlayers` 1,
 `Playerbot.Bg.Coordinator.Enable` 1.
 
+**Pings (default)**: `Playerbot.Ping.React` 1, `Playerbot.Ping.Send` 1, `SendGapMs` 3000, `WarningZoneSec` 15, `WarningZoneYd` 8,
+`HealFocusSec` 6, `LowManaPct` 20. See section 4, Pings.
+
 **Realm**: `Instance.IgnoreRaid` (worldserver.conf, default 0) for solo raid entry.
 
 ## 13. Log tags for troubleshooting
@@ -425,6 +449,7 @@ The module logs nothing unless `Logger.playerbot.v2=3` is set. Grep the server l
 | Tag | What it tells you |
 |---|---|
 | `[owner_order]` | Every order a bot receives: source (whisper, party), raw text, resulting order state; unrecognised or refused (not the owner) lines are throttled per bot. Start here when a bot "ignores" you. |
+| `[ping]`, `[ping_send]` | A player's ping and what his bots did with it; a ping a bot sent and why. |
 | `[pull_back]` | Which tank was chosen for a pull back and why; every other bot holds. |
 | `[tank_lead]` | Tank leads: who turned it on, paused or off and for how many bots, the tank waiting for the player (`waits for X: 75y behind`), the lead ending when the bot left the dungeon. With `[tank_advance] ... blocked gate=` for the other holds. |
 | `[fallback]` | A bot's rally slot and rank when it falls back, and its arrival. |

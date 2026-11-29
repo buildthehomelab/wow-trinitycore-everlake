@@ -155,6 +155,9 @@ public:
     enum class FightIgnoreChange : uint8 { Added, Removed, Repeat };
     FightIgnoreChange ToggleFightIgnore(uint32 account_id, ObjectGuid mob, uint32 now_ms);
     size_t            ClearFightIgnore(uint32 account_id);   // returns how many mobs were on the list
+    // Puts the mob on the list (on) or takes it off (off), whatever it was before (a group ping: Warning / Not a threat leaves it
+    // alone, Attack / Threat sends the bots in again). Returns true when the list changed.
+    bool              SetFightIgnore(uint32 account_id, ObjectGuid mob, bool on, uint32 now_ms);
     std::vector<ObjectGuid> FightIgnored(uint32 account_id, uint32 now_ms) const;
 
     // Returns the bot ids currently owned by `account_id`. Empty if none.

@@ -60,6 +60,8 @@ std::optional<std::string> ClassifyGroupOrder(std::string_view msg, bool owner_w
         order.rfind("crowdcontrol ", 0) == 0 || order.rfind("crowd control ", 0) == 0 || order == "cc on" || order == "cc off" ||
         // The panel's Ignore target button and key: the owner's own list, answered once (BotCommandParser::ApplyIgnoreOrder).
         order == "ignore target" || order == "ignore clear" ||
+        // The player's own ping switch (Bot/BotPings.h), answered once.
+        order == "pings on" || order == "pings off" || order == "ping on" || order == "ping off" ||
         // The Positions tab's words: "place <shape> [gap] [here|target] [who...]", answered once (BotCommandParser::ApplyPlaceOrder).
         order.rfind("place ", 0) == 0 ||
         // The panel's Raid reset button (BotCommandParser::ApplyRaidResetOrder), answered once.

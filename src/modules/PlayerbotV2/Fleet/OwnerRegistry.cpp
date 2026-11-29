@@ -428,6 +428,27 @@ OwnerRegistry::FightIgnoreChange OwnerRegistry::ToggleFightIgnore(uint32 account
     return FightIgnoreChange::Added;
 }
 
+bool OwnerRegistry::SetFightIgnore(uint32 account_id, ObjectGuid mob, bool on, uint32 now_ms)
+{
+    std::unique_lock lk(mtx_);
+    std::vector<FightIgnoreEntry>& list = fight_ignore_[account_id];
+    list.erase(std::remove_if(list.begin(), list.end(), [now_ms](FightIgnoreEntry const& e) { return now_ms - e.added_ms >= kFightIgnoreMs; }),
+               list.end());
+    auto it = std::find_if(list.begin(), list.end(), [mob](FightIgnoreEntry const& e) { return e.mob == mob; });
+    if (on == (it != list.end()))
+        return false;
+    if (!on)
+    {
+        list.erase(it);
+        removed_ms_[account_id] = { mob, now_ms };
+        return true;
+    }
+    if (list.size() >= kMaxFightIgnore)
+        list.erase(list.begin());   // the oldest goes
+    list.push_back({ mob, now_ms, now_ms });
+    return true;
+}
+
 size_t OwnerRegistry::ClearFightIgnore(uint32 account_id)
 {
     std::unique_lock lk(mtx_);

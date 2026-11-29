@@ -83,6 +83,7 @@
 #include "GameObject.h"      // GAMEOBJECT_TYPE_GUILD_BANK for /gbank
 #include "MageCityPortal.h"
 #include "fmt/format.h"
+#include "BotPings.h"
 #include "Diagnostics/ScenarioHuman.h"   // Scenario::PlaysAsHuman: a player-led scenario's stand-in counts as the player
 #include <algorithm>
 #include <cmath>     // std::sqrt for /inrange distance calc
@@ -2754,6 +2755,9 @@ bool BotCommandParser::Dispatch(Player* sender, Player* bot, std::string const& 
     if (!sender || !bot) return false;
     // "ignore target" / "ignore clear" are the owner's list, like the crowd-control orders: stored once, answered once.
     if (ApplyIgnoreOrder(sender, msg, via))
+        return true;
+    // "pings on|off": the sender's own switch for pings with his bots (Bot/BotPings.h), answered once.
+    if (BotPings::ApplyPingsOrder(sender, msg, via))
         return true;
     // "place <shape> ..." (the Positions tab's words typed or whispered): the owner's whole set at once, answered once.
     if (ApplyPlaceOrder(sender, msg, via))
