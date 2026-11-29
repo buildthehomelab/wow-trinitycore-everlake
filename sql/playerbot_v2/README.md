@@ -28,6 +28,21 @@ Applied in ascending numeric order; each file records itself in
 - `0065_place_notes.sql` — (shared DB) `playerbot_v2_place_note`: per-dungeon / raid / battleground / arena notes (bosses in order, doors, the fights that wipe groups, the objective) added to the bots' chat-model instructions inside that map (Bot/BotPlaceNotes.h). Numbered past upstream forever-bots' 0063-0064
 - `0066_place_tactics.sql` — (shared DB) `playerbot_v2_place_tactic`: hand-written per-dungeon tactics merged into the bots' dungeon advice (kill first, interrupt, cc, avoid_aura, ignore, pull_alone, pull_back spots): pull-back spots for the crowded rooms of every classic and Forever dungeon, and kill-first / cc / pull-alone rows from the Wowhead Forever dungeon guides
 - `0067_excavation_ruins_scholomance_routes.sql` — (shared DB) dungeon routes for Excavation Site: Wetlands (map 2998), Ruins of Lordaeron (map 2999) and Scholomance (map 289), built from their navmesh with mmap_probe
+- `0068`–`0072` — reserved for the bot-tactics work (quest, profession, auction house and queue tactics), not in this list until it lands
+- Karrz1/ForeverCore 0.1.40, renumbered (his number in brackets; his 0067 is our 9003, already applied):
+  - `0073_companion_owner_orders.sql` [0060] — `playerbot_v2_character.owner_orders`: a companion's standing "loot all" and "gather on" orders, kept across relog, `.bot call` and restart. The worldserver refuses to start the module without it (`kRequiredCharactersMigration`)
+  - `0074_drowned_city_marrow_crumb.sql` [0061] — (shared DB) Drowned City route crumb 107 off Deathless Marrow's dais
+  - `0075_blackmaw_hold_route_varrox_room.sql` [0062] — (shared DB) Blackmaw Hold route tail to Varrox (replaced again by 0081)
+  - `0076_playerbot_rpg_names.sql` [0063] — (shared DB) tables `playerbots_race_names`, `playerbots_surnames`, `playerbots_surname_parts`
+  - `0077_playerbot_rpg_names_data.sql` [0064] — (shared DB) their rows: race and sex first names, whole surnames, surname halves
+  - `0078_wailing_caverns_route_to_the_cliff_link.sql` [0065] — (shared DB) Wailing Caverns route from Skum straight to Serpentis' cliff link
+  - `0079_alcaz_prison_route_west_wing_first.sql` [0066] — (shared DB) Alcaz Prison route, west wing first (replaced again by 0083)
+  - `0080_shapers_terrace_route_from_the_live_landing.sql` [0068] — (shared DB) Shaper's Terrace route and the one-way drop from live's landing
+  - `0081_blackmaw_hold_route_from_the_live_landing.sql` [0069] — (shared DB) Blackmaw Hold route from live's landing, the one-way fall to Varrox
+  - `0082_shapers_terrace_route_not_through_the_titanic_door.sql` [0070] — (shared DB) Shaper's Terrace route without the walk through the locked Titanic Door
+  - `0083_alcaz_prison_route_as_live_clears_it.sql` [0071] — (shared DB) Alcaz Prison route in live's kill order, through the doors the rogue picks
+- `0084_bot_text_tavern_line.sql` — (shared DB) Karrz's reworded tavern line ("more people should hit the tavern") on our 9003 row
+- `9003_bot_text_pools.sql` — (shared DB) the say / party / guild chat lines that were hard-coded, moved into the text table (Karrz's 0067)
 
 ## Discipline
 - Never edit a numbered migration after it ships. Add a new one to amend.

@@ -10,6 +10,7 @@
 
 #pragma once
 
+#include "../HireTypes.h"
 #include <algorithm>
 #include <cstdint>
 #include <string>
@@ -17,11 +18,7 @@
 
 namespace Playerbot::V2::Fleet::Hire {
 
-enum class Grade : uint8_t { None = 0, Sellsword = 1, Veteran = 2, Legend = 3 };
-constexpr uint8_t kGradeCount = 4;
-
-// Playerbot.Hire.Mode: 0 off (bots are free, as before), 1 hired bots for everyone, 2 each player chooses (`.bot hire on|off`).
-enum class Mode : uint8_t { Off = 0, Everyone = 1, PlayerChoice = 2 };
+// Grade, kGradeCount and Mode are in HireTypes.h (the bot module knows them without the hired bots built in).
 
 // What a broker NPC sells, from its creature entry (kBrokerEntryFirst.. in blocks of 100).
 enum class Broker : uint8_t { None = 0, Inn = 1, Capital = 2, BlackMarket = 3 };

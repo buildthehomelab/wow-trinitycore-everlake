@@ -1369,6 +1369,10 @@ class TC_GAME_API Player final : public Unit, public GridObject<Player>
         // See WorldObject::ModSpellCastTime and Spell::TriggerGlobalCooldown.
         float GetBotCastSpeedMod() const { return _botCastSpeedMod.load(std::memory_order_relaxed); }
         void SetBotCastSpeedMod(float mod) { _botCastSpeedMod.store(mod, std::memory_order_relaxed); }
+        // PlayerbotV2 ambient show: keep drawn weapons out past the 3s idle resheath
+        // (the smith's hammer at the forge). Set by API::set_sheath; combat clears it.
+        bool BotSheathHold() const { return m_botSheathHold; }
+        void SetBotSheathHold(bool hold) { m_botSheathHold = hold; }
 
         // Played Time Stuff
         time_t m_logintime;
@@ -2489,6 +2493,9 @@ class TC_GAME_API Player final : public Unit, public GridObject<Player>
         void DurabilityRepair(uint16 pos, bool takeCost, float discountMod);
 
         bool IsMirrorTimerActive(MirrorTimerType type) const;
+        // Time left on a mirror timer in ms (the breath while under water), -1 when it is not running (full, or the player cannot drown).
+        // For the bots' breath (Karrz1/ForeverCore 0.1.40; his core keeps the old int timers, ours the MirrorTimer objects).
+        int32 GetMirrorTimerLeft(MirrorTimerType type) const { return m_mirrorTimers[type].IsActive() ? m_mirrorTimers[type].GetValue() : -1; }
 
         bool CanJoinConstantChannelInZone(ChatChannelsEntry const* channel, AreaTableEntry const* zone) const;
 
@@ -3594,6 +3601,7 @@ class TC_GAME_API Player final : public Unit, public GridObject<Player>
         // Temporary removed pet cache
         uint32 m_temporaryUnsummonedPetNumber;
         uint32 m_botSheathIdleMs = 0;                       // bot only: ms with weapons drawn and no fight
+        bool   m_botSheathHold = false;                     // bot only: a show wants the weapons out (station tool); cleared by combat or an UNARMED set_sheath
         uint32 m_petResummonDelay;                          // ms until the pet remembered at login is summoned (0 = none pending)
         bool m_petParkedForTravel;                          // pet put away because it could not follow the owner (boat, taxi, teleport)
         uint32 m_petParkedCheckTimer;
