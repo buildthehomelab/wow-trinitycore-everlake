@@ -15964,7 +15964,8 @@ bool Player::CanSeeStartQuest(Quest const* quest) const
         SatisfyQuestSkill(quest, false) && SatisfyQuestExclusiveGroup(quest, false) && SatisfyQuestReputation(quest, false) &&
         SatisfyQuestDependentQuests(quest, false) &&
         SatisfyQuestDay(quest, false) && SatisfyQuestWeek(quest, false) &&
-        SatisfyQuestMonth(quest, false) && SatisfyQuestSeasonal(quest, false) && SatisfyQuestExpansion(quest, false))
+        SatisfyQuestMonth(quest, false) && SatisfyQuestSeasonal(quest, false) && SatisfyQuestExpansion(quest, false) &&
+        SatisfyQuestLibraryBooks(quest))
     {
         return int32(GetLevel() + sWorld->getIntConfig(CONFIG_QUEST_HIGH_LEVEL_HIDE_DIFF)) >= GetQuestMinLevel(quest);
     }
@@ -15981,7 +15982,8 @@ bool Player::CanTakeQuest(Quest const* quest, bool msg) const
         && SatisfyQuestDependentQuests(quest, msg) && SatisfyQuestTimed(quest, msg)
         && SatisfyQuestDay(quest, msg) && SatisfyQuestWeek(quest, msg)
         && SatisfyQuestMonth(quest, msg) && SatisfyQuestSeasonal(quest, msg)
-        && SatisfyQuestConditions(quest, msg) && SatisfyQuestExpansion(quest, msg);
+        && SatisfyQuestConditions(quest, msg) && SatisfyQuestExpansion(quest, msg)
+        && SatisfyQuestLibraryBooks(quest);
 }
 
 bool Player::CanAddQuest(Quest const* quest, bool msg) const
@@ -16085,6 +16087,10 @@ bool Player::CanRewardQuest(Quest const* quest, bool msg) const
 
     // player no longer satisfies the quest's requirements (skill level etc.)
     if (!SatisfyQuestLevel(quest, msg) || !SatisfyQuestSkill(quest, msg) || !SatisfyQuestReputation(quest, msg))
+        return false;
+
+    // Friend of the Library: a player who took it before the gate still needs the books
+    if (!SatisfyQuestLibraryBooks(quest))
         return false;
 
     // rewarded and not repeatable quest (only cheating case, then ignore without message)
@@ -17351,6 +17357,40 @@ bool Player::SatisfyQuestSeasonal(Quest const* qInfo, bool /*msg*/) const
 
     // if not found in cooldown list
     return itr->second.find(qInfo->GetQuestId()) == itr->second.end();
+}
+
+// Friend of the Library (78150) and Greater Friend of the Library (79536), from Garion Wendell (Stormwind) and Owen Thadd
+// (Undercity): their text asks for 10 and 20 books handed in, but they have no objective, so without this check they
+// complete the moment they are accepted (Karrz1/ForeverCore issue #441). The books are the 28 book quests the two
+// librarians take: 26 for both factions, plus Antonidas' autobiography and Baxtan at Garion and Ta'zo and the
+// Apothecary's primer at Owen. Live's exact rule is not public; the counts are the quest text's.
+bool Player::SatisfyQuestLibraryBooks(Quest const* qInfo) const
+{
+    uint32 needed;
+    switch (qInfo->GetQuestId())
+    {
+        case 78150: needed = 10; break;
+        case 79536: needed = 20; break;
+        default: return true;
+    }
+
+    static constexpr uint32 BookQuests[] =
+    {
+        78124, 78127, 78142, 78145, 78146, 78147, 78148, 78149,
+        79091, 79092, 79093, 79094, 79095, 79097, 79535,
+        79947, 79948, 79949, 79950, 79951, 79952,
+        81947, 81949, 81952, 81953, 81954, 81955, 81956
+    };
+    static_assert(sizeof(BookQuests) / sizeof(BookQuests[0]) == 28);
+
+    uint32 handedIn = 0;
+    for (uint32 bookQuest : BookQuests)
+        if (GetQuestRewardStatus(bookQuest) && ++handedIn >= needed)
+            return true;
+
+    TC_LOG_DEBUG("misc", "Player::SatisfyQuestLibraryBooks: player '{}' ({}) has handed in {} of the {} books quest {} needs.",
+        GetName(), GetGUID().ToString(), handedIn, needed, qInfo->GetQuestId());
+    return false;
 }
 
 bool Player::SatisfyQuestExpansion(Quest const* qInfo, bool msg) const
