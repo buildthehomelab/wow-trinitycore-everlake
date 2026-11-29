@@ -2451,10 +2451,40 @@ private:
         druid->CastSpell(druid, _buffSpellId, CastSpellExtraArgs(TRIGGERED_FULL_MASK));
     }
 
+    // The passive's own proc (a marker on entering combat, 1330741 for the rogue) is never needed: the check above gives the buff.
+    bool CheckProc(ProcEventInfo& /*eventInfo*/)
+    {
+        return false;
+    }
+
+    // Poised worked until the first fight and came back only at the next login (RU Discord, Nursa, 11-22: "after a fight, once the energy
+    // is full again, it stops working until I log out and in"): 4 s after the fight ended the marker 1330741 and the passive 1328825 went
+    // together, and the buff never came back. A character that still knows the spell gets the passive back half a second later; the
+    // removal is logged with its remove mode ([poised], scripts.classic). From Karrz1/ForeverCore 0.1.40.
+    void OnRemove(AuraEffect const* /*aurEff*/, AuraEffectHandleModes /*mode*/)
+    {
+        Unit* owner = GetUnitOwner();
+        if (!owner || !owner->IsPlayer() || !owner->IsInWorld())
+            return;
+
+        uint32 const spellId = GetId();
+        TC_LOG_INFO("scripts.classic", "[poised] {} lost Poised {} (remove mode {}, in combat {})", owner->GetName(), spellId,
+            uint32(GetTargetApplication() ? GetTargetApplication()->GetRemoveMode() : AURA_REMOVE_NONE), owner->IsInCombat());
+
+        owner->m_Events.AddEventAtOffset([owner, spellId]()
+        {
+            Player* player = owner->ToPlayer();
+            if (player && player->IsInWorld() && player->IsAlive() && player->HasSpell(spellId) && !player->HasAura(spellId))
+                player->CastSpell(player, spellId, CastSpellExtraArgs(TRIGGERED_FULL_MASK));
+        }, 500ms);
+    }
+
     void Register() override
     {
         DoEffectCalcPeriodic += AuraEffectCalcPeriodicFn(classic_spell_dru_poised::CalcPeriodic, EFFECT_0, SPELL_AURA_PROC_TRIGGER_SPELL);
         OnEffectUpdatePeriodic += AuraEffectUpdatePeriodicFn(classic_spell_dru_poised::CheckEnergy, EFFECT_0, SPELL_AURA_PROC_TRIGGER_SPELL);
+        DoCheckProc += AuraCheckProcFn(classic_spell_dru_poised::CheckProc);
+        AfterEffectRemove += AuraEffectRemoveFn(classic_spell_dru_poised::OnRemove, EFFECT_0, SPELL_AURA_PROC_TRIGGER_SPELL, AURA_EFFECT_HANDLE_REAL);
     }
 };
 

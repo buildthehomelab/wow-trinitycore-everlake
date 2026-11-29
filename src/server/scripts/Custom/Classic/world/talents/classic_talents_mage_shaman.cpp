@@ -1698,6 +1698,8 @@ class classic_spell_sha_chain_heal_riptide : public SpellScript
 // TARGET_DEST_DEST + enemies 10 yd) at its position for the shaman.
 class classic_spell_sha_fire_nova : public SpellScript
 {
+    static constexpr int32 ITEM_FIRE_TOTEM = 5176;
+
     static uint32 GetDamageSpell(uint32 spellId)
     {
         switch (spellId)
@@ -1729,7 +1731,19 @@ class classic_spell_sha_fire_nova : public SpellScript
 
     SpellCastResult CheckCast()
     {
-        return GetFireTotem(GetCaster()) ? SPELL_CAST_OK : SPELL_FAILED_TOTEMS;
+        if (GetFireTotem(GetCaster()))
+            return SPELL_CAST_OK;
+
+        // The client prints SPELL_FAILED_TOTEMS as "Requires %s" filled with the item in FailedArg1. These spells carry no totem item
+        // of their own (the core fills the argument from SpellInfo::Totem), so the player saw a bare "Requires %s" (Discord 11-22).
+        // Name the Fire Totem item, which every fire totem needs: "Requires Fire Totem", in the client's own language.
+        if (Player const* player = GetCaster()->ToPlayer())
+        {
+            int32 fireTotemItem = ITEM_FIRE_TOTEM;
+            Spell::SendCastResult(player, GetSpellInfo(), GetSpell()->m_SpellVisual, GetSpell()->m_castId, SPELL_FAILED_TOTEMS,
+                SPELL_CUSTOM_ERROR_NONE, &fireTotemItem);
+        }
+        return SPELL_FAILED_DONT_REPORT;
     }
 
     void HandleDummy(SpellEffIndex /*effIndex*/)

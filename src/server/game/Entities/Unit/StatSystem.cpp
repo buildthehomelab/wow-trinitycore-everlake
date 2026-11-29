@@ -977,9 +977,14 @@ void Player::UpdateArmorPenetration(int32 amount)
 
 // Classic 1.60 (vanilla): players have no innate hit bonus (retail gives 7.5% melee / ranged and 15% spell hit), hit comes from
 // +hit auras and gear only
+// Classic 1.60: the +hit auras (SPELL_AURA_MOD_HIT_CHANCE: Precision, Surefooted, gear) count in Unit::MeleeSpellMissChance, not here.
+// The character sheet reads UiHitModifier (GetHitModifier) and UiSpellHitModifier, which nothing set: it showed no hit with Precision
+// and +hit gear (player report). They get the totals the combat rolls use.
 void Player::UpdateMeleeHitChances()
 {
     m_modMeleeHitChance = GetRatingBonusValue(CR_HIT_MELEE);
+    SetUpdateFieldValue(m_values.ModifyValue(&Player::m_activePlayerData).ModifyValue(&UF::ActivePlayerData::UiHitModifier),
+        m_modMeleeHitChance + GetTotalAuraModifier(SPELL_AURA_MOD_HIT_CHANCE));
 }
 
 void Player::UpdateRangedHitChances()
@@ -991,6 +996,7 @@ void Player::UpdateSpellHitChances()
 {
     m_modSpellHitChance = GetTotalAuraModifier(SPELL_AURA_MOD_SPELL_HIT_CHANCE);
     m_modSpellHitChance += GetRatingBonusValue(CR_HIT_SPELL);
+    SetUpdateFieldValue(m_values.ModifyValue(&Player::m_activePlayerData).ModifyValue(&UF::ActivePlayerData::UiSpellHitModifier), m_modSpellHitChance);
 }
 
 void Player::UpdateExpertise(WeaponAttackType attack)
@@ -1521,13 +1527,23 @@ void Guardian::UpdateResistances(uint32 school)
 {
     if (school > SPELL_SCHOOL_NORMAL)
     {
-        float baseValue = GetFlatModifierValue(UnitMods(UNIT_MOD_RESISTANCE_START + school), BASE_VALUE);
-        float bonusValue = GetTotalAuraModValue(UnitMods(UNIT_MOD_RESISTANCE_START + school)) - baseValue;
+        UnitMods unitMod = UnitMods(UNIT_MOD_RESISTANCE_START + school);
+
+        // Same math as Unit::UpdateResistances: the full total must land in the main resistance field - it is what
+        // combat reads and what the character sheet displays. Writing only BASE_VALUE there shunted every flat/pct
+        // contribution (trained resistance ranks, owner-scaling pass-through) into the unread bonus field.
+        float value = GetFlatModifierValue(unitMod, BASE_VALUE);
+        value *= GetPctModifierValue(unitMod, BASE_PCT);
+
+        float baseValue = value;
+
+        value += GetFlatModifierValue(unitMod, TOTAL_VALUE);
+        value *= GetPctModifierValue(unitMod, TOTAL_PCT);
 
         // Classic 1.60 (vanilla): pets do not inherit their owner's resistances
 
-        SetResistance(SpellSchools(school), int32(baseValue));
-        SetBonusResistanceMod(SpellSchools(school), int32(bonusValue));
+        SetResistance(SpellSchools(school), int32(value));
+        SetBonusResistanceMod(SpellSchools(school), int32(value - baseValue));
     }
     else
         UpdateArmor();

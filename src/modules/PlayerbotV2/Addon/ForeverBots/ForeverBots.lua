@@ -955,6 +955,8 @@ end
 -- The client will not let an add-on choose spells in a fight, so the key clicks a secure button that runs the server command
 -- ".playerbot lazy" as the player's own line, in combat too. Press it again for every cast. The heal and tank keys play that role
 -- whatever your spec is (a feral druid tanking, a shadow priest healing a pull).
+-- "/s " in front: a bare line goes to the chat box's sticky channel, and after a /party order out of a group the client refuses
+-- it with "You aren't in a party", so the command never reaches the server. The server reads commands from /say too.
 do
     local function LazyKey(name, macrotext, label)
         local b = CreateFrame("Button", name, UIParent, "SecureActionButtonTemplate")
@@ -963,9 +965,9 @@ do
         b:SetAttribute("macrotext", macrotext)
         _G["BINDING_NAME_CLICK " .. name .. ":LeftButton"] = label
     end
-    LazyKey("ForeverBotsKeyLazy", ".playerbot lazy", L["Lazy key (any class: next spell of your spec)"])
-    LazyKey("ForeverBotsKeyLazyHeal", ".playerbot lazy heal", L["Lazy key: heal (most hurt group member)"])
-    LazyKey("ForeverBotsKeyLazyTank", ".playerbot lazy tank", L["Lazy key: tank (threat on your target)"])
+    LazyKey("ForeverBotsKeyLazy", "/s .playerbot lazy", L["Lazy key (any class: next spell of your spec)"])
+    LazyKey("ForeverBotsKeyLazyHeal", "/s .playerbot lazy heal", L["Lazy key: heal (most hurt group member)"])
+    LazyKey("ForeverBotsKeyLazyTank", "/s .playerbot lazy tank", L["Lazy key: tank (threat on your target)"])
 end
 
 -- Duplicate macros: a key bound to a macro ("bind ALT-E MACRO Corruption" in bindings-cache.wtf) runs the first macro of that

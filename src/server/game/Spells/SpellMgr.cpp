@@ -4276,6 +4276,18 @@ void SpellMgr::LoadSpellInfoCorrections()
         });
     });
 
+    // Forever quest The Great Cat Spirit (98342): the Great Cat Spirit Statue (673394, type 22) casts Feline Blessing of the Silent
+    // Shadow (1309054) through the player. Its effect 1 dummy aims at a "nearby entry" that no data names, with self range, so it
+    // never found a target and the whole cast failed with "No target" (Discord, Mansen). The dummy does nothing here: it hits the caster
+    ApplySpellFix({ 1309054 }, [](SpellInfo* spellInfo)
+    {
+        ApplySpellEffectFix(spellInfo, EFFECT_1, [](SpellEffectInfo* spellEffectInfo)
+        {
+            spellEffectInfo->TargetA = SpellImplicitTargetInfo(TARGET_UNIT_CASTER);
+            spellEffectInfo->TargetB = SpellImplicitTargetInfo();
+        });
+    });
+
     // Forever Skyborne racial Skysight: its buff (Elemental Blessing 1259688) also raises mounted speed, so it can be cast while
     // mounted (client row through hotfixes 2026_11_09_40)
     ApplySpellFix({ 1259686 }, [](SpellInfo* spellInfo)
@@ -4423,6 +4435,15 @@ void SpellMgr::LoadSpellInfoCorrections()
         spellInfo->AttributesEx2 |= SPELL_ATTR2_CANT_CRIT;
         spellInfo->AttributesEx3 |= SPELL_ATTR3_ALWAYS_HIT;
         spellInfo->AttributesCu |= SPELL_ATTR0_CU_IGNORE_ARMOR;
+    });
+
+    // Classic 1.60 Hunter's Mark (every rank and the Forever copy 1213268): one per hunter, marking a new target takes it off the old
+    // one (vanilla: VMaNGOS IsSingleTargetSpell, hunter family flag 0x400). The client data has no single target attribute for it,
+    // so a hunter could mark every mob in a pull (Discord RU, 2026-11-23).
+    ApplySpellFix({ 1130, 14323, 14324, 14325, 1213268 }, [](SpellInfo* spellInfo)
+    {
+        spellInfo->AttributesEx5 |= SPELL_ATTR5_LIMIT_N;
+        spellInfo->MaxAffectedTargets = 1;
     });
 
     // specific code for cases with no trigger spell provided in field

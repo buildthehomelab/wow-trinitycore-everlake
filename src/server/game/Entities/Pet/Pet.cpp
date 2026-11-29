@@ -39,6 +39,7 @@
 #include "SpellHistory.h"
 #include "SpellMgr.h"
 #include "SpellPackets.h"
+#include "Transport.h"
 #include "Unit.h"
 #include "Util.h"
 #include "WarlockPetForever.h"
@@ -408,6 +409,11 @@ bool Pet::LoadPetFromDB(Player* owner, uint32 petEntry, uint32 petnumber, bool c
     if (!isTemporarySummon)
         m_charmInfo->LoadPetActionBar(petInfo->ActionBar);
 
+    // Classic 1.60: a pet that appears next to its owner on a ship rides the ship, like any summon made there (Map::SummonCreature).
+    // Before the map add, so the create packet carries the transport.
+    if (TransportBase* transport = owner->GetTransport())
+        transport->AddPassenger(this, transport->GetPositionOffsetTo(GetPosition()));
+
     map->AddToMap(ToCreature());
 
     //set last used pet number (for use in BG's)
@@ -532,12 +538,19 @@ void Pet::SavePetToDB(PetSaveMode mode)
     // save auras before possibly removing them
     _SaveAuras(trans);
 
+    // A warlock demon (any summoned pet) is the current pet through an unslotted index, never an active slot. Saved as the
+    // current pet it stays out with its owner, like a hunter pet in its active slot, so it keeps its auras. Every save of
+    // the warlock (autosave, level up, a GM command) took all of them off: Soul Link 25228 went with them, so the link broke
+    // while the demon was still out (player report), and the demon lost its passives until it was summoned again. A pet put
+    // away still loses them when it leaves the map.
+    bool const staysOutAsCurrent = mode == PET_SAVE_AS_CURRENT && owner->GetPetStable()->GetCurrentUnslottedPetIndex();
+
     if (mode == PET_SAVE_AS_CURRENT)
         if (Optional<uint32> activeSlot = owner->GetPetStable()->GetCurrentActivePetIndex())
             mode = PetSaveMode(*activeSlot);
 
     // stable and not in slot saves
-    if (mode < PET_SAVE_FIRST_ACTIVE_SLOT || mode >= PET_SAVE_LAST_ACTIVE_SLOT)
+    if (!staysOutAsCurrent && (mode < PET_SAVE_FIRST_ACTIVE_SLOT || mode >= PET_SAVE_LAST_ACTIVE_SLOT))
         RemoveAllAuras();
 
     _SaveSpells(trans);
@@ -957,14 +970,19 @@ bool Pet::CreateBaseAtCreature(Creature* creature)
 
     SetDisplayId(creature->GetDisplayId());
 
-    if (CreatureFamilyEntry const* cFamily = sCreatureFamilyStore.LookupEntry(cinfo->family))
+    WorldSession const* osess = GetOwner() ? GetOwner()->GetSession() : nullptr;
+
+    // A tamed rare beast (Broken Tooth, Lupos, ...) keeps its own name, every other beast takes its family's name; the hunter may
+    // rename either (live since 8.1.5, and so in WoW Forever)
+    bool const keepsOwnName = cinfo->Classification == CreatureClassifications::Rare || cinfo->Classification == CreatureClassifications::RareElite;
+    CreatureFamilyEntry const* cFamily = keepsOwnName ? nullptr : sCreatureFamilyStore.LookupEntry(cinfo->family);
+    if (cFamily)
     {
-        WorldSession const* osess = GetOwner() ? GetOwner()->GetSession() : nullptr;
         LocaleConstant loc = osess ? osess->GetSessionDbcLocale() : DEFAULT_LOCALE;
         SetName(cFamily->Name[loc]);
     }
     else
-        SetName(creature->GetNameForLocaleIdx(sObjectMgr->GetDBCLocaleIndex()));
+        SetName(creature->GetNameForLocaleIdx(osess ? osess->GetSessionDbLocaleIndex() : sObjectMgr->GetDBCLocaleIndex()));
 
     return true;
 }
