@@ -10,8 +10,8 @@
 -- What changes for players:
 --  * Alcaz Prison: bosses at live's spots (Overseer Wrex and The Questioner swap rooms, Katerina with Commander Folkar beside her,
 --    Blazeroar), 32 Prisoners (friendly), the prison gates, the Maximum Security Door, cell doors and the instance portal, The
---    Questioner walks his room. Tidemistress Ca'zass is NOT spawned: live's full clear never showed her. Her template and the
---    script's boss slot stay. Live's levels (trash 48-49, bosses 50-53) and factions; Wrex drops his Overseer's Keyring every kill
+--    Questioner walks his room. Live's full clear never showed Tidemistress Ca'zass; she is spawned anyway (Everlake's choice, so
+--    the five-boss count of the instance, finder and lockout can finish), at the spot Karrz's bot scenario uses for her (INFERRED). Live's levels (trash 48-49, bosses 50-53) and factions; Wrex drops his Overseer's Keyring every kill
 --    (it opens the Maximum Security Door); the Blood Red Bandana drops at live's 13.9%.
 --  * Blackmaw Hold: 314 creatures and 52 objects at live's spots, live's levels, health and factions (bosses 168); no Mopes or
 --    Gortek the Apprentice (live has neither); Varrox Bleakhoof in the deep chamber at -62 by the Instance Portal.
@@ -1795,3 +1795,10 @@ UPDATE `areatrigger` SET `PosX` = -6093.4, `PosY` = -1250.3, `PosZ` = -143.25,
 UPDATE `areatrigger_create_properties` SET `ShapeData0` = 5, `ShapeData1` = 5 WHERE `Id` = 3001 AND `IsCustom` = 1;
 UPDATE `world_safe_locs` SET `LocX` = -5921.34, `LocY` = -975.49, `LocZ` = 63.26, `Facing` = 5.209,
   `Comment` = 'The Shaper''s Terrace (dungeon) - entrance inside (live capture 25 Nov 2026)' WHERE `ID` = 1104146;
+
+-- Alcaz Prison, Tidemistress Ca'zass (255997): not in live's capture, spawned so the instance script's five bosses can all be
+-- killed (classic_instance_alcaz_prison boss slot 1). Spot from Karrz's Alcaz bot scenario (PlayerbotV2 ScenarioDefs), on the
+-- live route between The Questioner and Blazeroar (INFERRED). Boss respawn as the others, 1 day.
+DELETE FROM `creature` WHERE `guid` = 48150114;
+INSERT INTO `creature` (`guid`, `id`, `map`, `zoneId`, `areaId`, `spawnDifficulties`, `phaseUseFlags`, `PhaseId`, `PhaseGroup`, `terrainSwapMap`, `modelid`, `equipment_id`, `position_x`, `position_y`, `position_z`, `orientation`, `spawntimesecs`, `wander_distance`, `currentwaypoint`, `curHealthPct`, `MovementType`, `npcflag`, `unit_flags`, `unit_flags2`, `unit_flags3`, `ScriptName`, `StringId`, `VerifiedBuild`) VALUES
+(48150114,255997,2994,16620,16620,'1,201',0,0,0,-1,0,0,-8763.29,2924.71,6.69,3.1416,86400,0,0,NULL,0,NULL,NULL,NULL,NULL,'',NULL,0);

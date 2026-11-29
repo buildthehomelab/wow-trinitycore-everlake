@@ -41,7 +41,7 @@ templates; trigger and safe location ids.
 
 ## For the realm owner
 
-- **Tidemistress Ca'zass is not spawned.** Live's full clear never showed her, so she is left out (realm rule: match live).
+- **Tidemistress Ca'zass is spawned anyway.** Live's full clear never showed her, but the user chose to keep her so the instance's five-boss count (finder, lockout) can finish. Guid 48150114 at Karrz's bot-scenario spot (-8763.29, 2924.71, 6.69), INFERRED.
   Her template and her boss slot in `classic_instance_alcaz_prison` stay. If anything counts all five Alcaz bosses (a
   lockout, a dungeon finder reward, a bot route), it now waits on a boss that is not there.
 - Mopes and Gortek the Apprentice (Blackmaw), the two Stone Guardians and the Ravasaur Trappers and Assassins (Shaper's
