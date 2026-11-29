@@ -3355,9 +3355,19 @@ void Unit::_UpdateAutoRepeatSpell()
     if (HasAuraType(SPELL_AURA_DISABLE_AUTOATTACK))
         return;
 
+    // Classic 1.60: a channel holds Auto Shot until it ends, even one that keeps the ranged timer running (Volley 14295 has
+    // SPELL_ATTR2_DO_NOT_RESET_COMBAT_TIMERS). A shot fired mid-channel is an action, and Volley's channel ends on actions
+    // (ChannelInterruptFlags Action), so every Auto Shot cut Volley short with no tick landed (RU row 345, probe ru345-1127:
+    // Volley cancelled 0.7 s in, SPELL_FAILED_INTERRUPTED, at the next Auto Shot). The timer keeps running, so the shot
+    // that was due leaves as soon as the channel ends.
+    Spell const* channel = m_currentSpells[CURRENT_CHANNELED_SPELL];
+    bool const channelHoldsAutoShot = classicAutoShot && channel && channel->getState() != SPELL_STATE_FINISHED
+        && !channel->GetSpellInfo()->HasAttribute(SPELL_ATTR5_ALLOW_ACTIONS_DURING_CHANNEL);
+
     // check "realtime" interrupts
     // don't cancel spells which are affected by a SPELL_AURA_CAST_WHILE_WALKING effect
-    if ((isMoving() && m_currentSpells[CURRENT_AUTOREPEAT_SPELL]->CheckMovement() != SPELL_CAST_OK) || IsNonMeleeSpellCast(false, false, true, autoRepeatSpellInfo->IsAutoShot()))
+    if ((isMoving() && m_currentSpells[CURRENT_AUTOREPEAT_SPELL]->CheckMovement() != SPELL_CAST_OK) || IsNonMeleeSpellCast(false, false, true, autoRepeatSpellInfo->IsAutoShot())
+        || channelHoldsAutoShot)
     {
         // cancel wand shoot
         if (!autoRepeatSpellInfo->IsAutoShot())
@@ -10878,7 +10888,11 @@ void Unit::SetPower(Powers power, int32 val, bool withPowerUpdate /*= true*/)
 
     // Classic 1.60: also send combo point changes as a power update (the official rogue sniff 70338 has type 4 power updates);
     // energize changes the power without one. The client shows them only on UnitData ClassicComboTarget (Spell::EffectEnergize)
-    if (power == POWER_COMBO_POINTS && IsPlayer() && oldPower != val)
+    // A gain from an energize (EnergizeBySpell passes withPowerUpdate false) keeps it that way: the energize log that follows tells the
+    // client the gain, and with the power update first the client counted the point twice in its combat text ("2 combo points" with one
+    // on the target frame, up to 6; RU Discord, Nursa, 11-22). Live sends no type 4 power update for a gain: 816 combo energize logs
+    // (Claw 1082, Rake 1822, 3029) and no power update in the 21 Nov 18:09 capture, 40 and none in the 20 Nov 15:40 one.
+    if (power == POWER_COMBO_POINTS && IsPlayer() && oldPower != val && (withPowerUpdate || val < oldPower))
         withPowerUpdate = true;
 
     // no points left, no combo target (finishers, resets, logout)
