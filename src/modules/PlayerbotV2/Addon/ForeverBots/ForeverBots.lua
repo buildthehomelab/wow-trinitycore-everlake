@@ -941,11 +941,13 @@ end
 -- Lazy lock (warlock): one key, the server picks the next spell (dots, curse, Shadow Bolt, cooldowns) and casts it on your target.
 -- The client will not let an add-on choose spells in a fight, so the key clicks a secure button that runs the server command
 -- ".playerbot lazy" as the player's own line, in combat too. Press it again for every cast.
+-- "/s " in front: a bare line goes to the chat box's sticky channel, and after a /party order out of a group the client refuses
+-- it with "You aren't in a party", so the command never reaches the server. The server reads commands from /say too.
 do
     local b = CreateFrame("Button", "ForeverBotsKeyLazy", UIParent, "SecureActionButtonTemplate")
     b:RegisterForClicks("AnyUp", "AnyDown")
     b:SetAttribute("type", "macro")
-    b:SetAttribute("macrotext", ".playerbot lazy")
+    b:SetAttribute("macrotext", "/s .playerbot lazy")
     _G["BINDING_NAME_CLICK ForeverBotsKeyLazy:LeftButton"] = L["Lazy lock (warlock: next spell on your target)"]
 end
 
