@@ -138,6 +138,19 @@ TEST_CASE("Profession materials are trade goods up to rare that no vendor sells 
     REQUIRE_FALSE(AuctionBotVanilla::IsProfessionMaterial(&potion.proto, false));
 }
 
+TEST_CASE("A material a vendor sells without limit is stocked when players sell it for less", "[AuctionBotMarketPrice]")
+{
+    MarketPricesOff off;
+    // client 70959: the supply crates sell Strange Dust and Coarse Thread without limit (BuyPrice 800 and 10)
+    TestItem dust(10940, ITEM_CLASS_TRADE_GOODS, 1, 800);
+    TestItem coarseThread(2320, ITEM_CLASS_TRADE_GOODS, 2, 10);
+    REQUIRE_FALSE(AuctionBotVanilla::IsProfessionMaterial(&dust.proto, true));           // no market price: the vendor rule
+
+    AuctionBotVanilla::SetMarketPrices({ { 10940, 121 }, { 2320, 12 } });
+    REQUIRE(AuctionBotVanilla::IsProfessionMaterial(&dust.proto, true));                 // 1s 21c on the market, 8s at the crate
+    REQUIRE_FALSE(AuctionBotVanilla::IsProfessionMaterial(&coarseThread.proto, true));   // market above the vendor: buy it there
+}
+
 TEST_CASE("Material listings: stock stacks, blue ones raised to BlueStackSize where the server stacks them", "[AuctionBotMarketPrice]")
 {
     // Linen Cloth: green-or-lower keeps its stock stack of 20 (the server's 999 is not used)

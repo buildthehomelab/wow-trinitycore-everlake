@@ -212,8 +212,17 @@ uint64 UnitValue(ItemTemplate const* proto)
 
 bool IsProfessionMaterial(ItemTemplate const* proto, bool soldUnlimitedByVendor)
 {
-    // a vendor's Coarse Thread or Flux is always there at the vendor price: no need to stock it
-    return proto->GetClass() == ITEM_CLASS_TRADE_GOODS && proto->GetQuality() <= ITEM_QUALITY_RARE && !soldUnlimitedByVendor;
+    if (proto->GetClass() != ITEM_CLASS_TRADE_GOODS || proto->GetQuality() > ITEM_QUALITY_RARE)
+        return false;
+
+    // a vendor's Coarse Thread or Flux is always there at the vendor price: no need to stock it. Unless players sell it for
+    // less: the live supply crates (Crate of Enchanting Supplies 256573, 256740) sell Strange Dust and Lesser Magic Essence
+    // without limit at 8s, where the market is near 1s, and the house then had none at that price (2026-11-28).
+    if (!soldUnlimitedByVendor)
+        return true;
+
+    uint64 const market = MarketUnitPrice(proto);
+    return market && market < proto->GetBuyPrice() / std::max<uint32>(1, proto->GetBuyCount());
 }
 
 uint32 MaterialStackSize(uint32 quality, uint32 stockStack, uint32 serverMaxStack, uint32 blueStack)
