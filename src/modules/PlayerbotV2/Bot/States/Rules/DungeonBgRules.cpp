@@ -50,6 +50,19 @@ bool BgDispatchFire(BotSnapshotView const& s, BotAI& ai,
     return true;
 }
 
+// ---------- idle:world_lead_pull ----------
+// "lead on" outdoors: the companion tank pulls the elite packs near its owner (States::WorldLeadPull). Under the out-of-combat upkeep
+// (food, drink, buffs, bandages: 668-660), so the group is topped up before each pull.
+bool WorldLeadPullGate(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView const&, uint32 now_ms)
+{
+    return ::Playerbot::States::WorldLeadPullGate(s, ai, now_ms);
+}
+
+bool WorldLeadPullFire(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView const& g, BotIntentEmitter& emit, uint32 now_ms)
+{
+    return ::Playerbot::States::WorldLeadPull(s, ai, g, emit, now_ms);
+}
+
 // ---------- idle:autoact_dispatch ----------
 // Wraps the extracted `can_autoact` cascade: quest execution rules,
 // engage_nearby_mob, travel cascade (walk_to_taxi/fly_to_taxi/use_portal/
@@ -118,6 +131,15 @@ void RegisterDungeonBgRules(IdleRuleRegistry& r)
         rule.priority = 718;
         rule.gate     = &BgDispatchGate;
         rule.fire     = &BgDispatchFire;
+        r.register_rule(std::move(rule));
+    }
+    {
+        IdleRule rule;
+        rule.name     = "idle:world_lead_pull";
+        rule.priority = 658;
+        rule.min_interval_ms = 750;   // the pack scan is a few hundred pair tests: not every tick
+        rule.gate     = &WorldLeadPullGate;
+        rule.fire     = &WorldLeadPullFire;
         r.register_rule(std::move(rule));
     }
     {

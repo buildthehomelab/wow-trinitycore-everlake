@@ -997,8 +997,8 @@ bool IsPoolBot(Player const* bot, BotId id)
 
 bool CarriesBgObjective(Player const* p)
 {
-    // WSG flags (Silverwing / Warsong), EotS flag, Temple of Kotmogu orbs.
-    for (uint32 aura : { 23333u, 23335u, 34976u, 121164u, 121175u, 121176u, 121177u })
+    // WSG flags (Silverwing / Warsong), EotS flag, Temple of Kotmogu orbs, the Darkspear Islands flag (Forever).
+    for (uint32 aura : { 23333u, 23335u, 34976u, 121164u, 121175u, 121176u, 121177u, 1284560u })
         if (p->HasAura(aura)) return true;
     return false;
 }

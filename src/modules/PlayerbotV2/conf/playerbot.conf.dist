@@ -1673,6 +1673,9 @@ Playerbot.Chatter.BotCooldownMs   = 60000
 #                    ("Russian", "German", ...) = always that language. Small models write English best; llama3.2 does
 #                    not officially support Russian, so for Russian players gemma4 or qwen3.5 are the better pick.
 #   ExtraPrompt      text added to every request's instructions (style, server name, ...).
+#   PlaceNotes       1 = a bot inside a dungeon, raid or battleground also gets that map's note: its bosses in order, doors and keys, the
+#                    fights that wipe groups (table playerbot_v2_place_note in Playerbot.SharedDatabase, one row per map id;
+#                    `.playerbot reload` reads edited rows without a restart). The bot bridge's "prompt" carries it too.
 Playerbot.ChatModel.Enable          = 0
 Playerbot.ChatModel.Whispers        = 1
 Playerbot.ChatModel.Party           = 1
@@ -1701,6 +1704,7 @@ Playerbot.ChatModel.HistoryLines    = 8
 Playerbot.ChatModel.HistoryMinutes  = 10
 Playerbot.ChatModel.Language        = "auto"
 Playerbot.ChatModel.ExtraPrompt     = ""
+Playerbot.ChatModel.PlaceNotes      = 1
 
 # Bot bridge (off by default): talks to an outside program on this PC through files, so a player can plug in their own chat
 # model, bug collector or tool without changing the server. Each realm has its own bridge; nothing is sent over the internet.
