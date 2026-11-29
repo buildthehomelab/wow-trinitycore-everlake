@@ -8130,6 +8130,8 @@ std::shared_ptr<BotSnapshot const> BotSnapshotBuilder::Build(Player* p, BotAI* b
     QuestTactics::BuildState(const_cast<Player*>(p), bot_ai, *snap);
     // ---- Profession plan (recipe to craft for skill, vendor reagents, trainer trip) ----
     ProfessionTactics::BuildState(const_cast<Player*>(p), bot_ai, *snap);
+    // ---- World event visit (a share of the free bots go to the Faire, the festivals) ----
+    WorldEventTactics::BuildState(const_cast<Player*>(p), bot_ai, *snap);
 
     // ---- World-quest discovery index ----
     // Modern WoW (Legion+) tags repeatable end-game quests with

@@ -32,6 +32,7 @@ Applied in ascending numeric order; each file records itself in
 - `0069_profession_tactics.sql` — (shared DB) `playerbot_v2_profession_tactic`: hand overrides (prefer / avoid a recipe) for the bots' profession plan (Bot/Profession/ProfessionTactics.h), which works out the recipe to craft, the vendor reagents and trainer trips from the realm's data
 - `0070_auction_tactics.sql` — (shared DB) `playerbot_v2_auction_tactic`: per-item auction house overrides for the bots (never_sell, floor, price; Bot/Auction/AuctionTactics.h); no rows yet
 - `0071_queue_tactics.sql` — (shared DB) `playerbot_v2_queue_tactic`: the bots' battleground / arena / dungeon finder queue mix (healer places per battleground, which battlegrounds bots join on their own, premade and arena healers, dungeon finder classes, what guild event nights go to; Fleet/QueueTactics.h)
+- `0072_world_event_tactics.sql` — (shared DB) `playerbot_v2_world_event_tactic`: world event visits (a share of the free bots go to the Darkmoon Faire, festival sites, Booty Bay's fishing contest and stay a while) and the Call to Arms battleground preference (Bot/World/WorldEventTactics.h)
 
 ## Discipline
 - Never edit a numbered migration after it ships. Add a new one to amend.

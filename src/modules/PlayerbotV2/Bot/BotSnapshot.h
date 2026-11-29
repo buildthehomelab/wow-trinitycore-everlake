@@ -16,6 +16,7 @@
 #include "Quest/CompanionQuest.h"   // CompanionQuestState (companion_quest)
 #include "Quest/QuestTactics.h"     // QuestTacticState (quest_tactics)
 #include "Profession/ProfessionTactics.h"   // ProfessionPlanState (profession_plan)
+#include "World/WorldEventTactics.h"   // WorldEventVisitState (world_event)
 #include <algorithm>
 #include <array>
 #include <string>
@@ -2978,6 +2979,8 @@ struct BotSnapshot
     // How the bot levels its crafting professions: the recipe to craft for skill, the vendor reagents to buy for it and a trainer
     // trip. Built by ProfessionTactics::BuildState on the world thread (Bot/Profession/ProfessionTactics.h).
     ProfessionPlanState profession_plan{};
+    // A world event the bot is visiting (Darkmoon Faire, Lunar Festival...). Built by WorldEventTactics::BuildState.
+    WorldEventVisitState world_event{};
 
     // Open-gossip snapshot. When the bot has emitted interact_with_npc and
     // the server has populated PlayerTalkClass with a menu, the builder
@@ -3198,6 +3201,7 @@ struct BotSnapshot
         companion_quest.reset();
         quest_tactics.reset();
         profession_plan.reset();
+        world_event.reset();
         gossip.reset();
         quest_discovery.reset();
         loot.reset();

@@ -1,5 +1,6 @@
 #include "BotQueueFiller.h"
 #include "QueueTactics.h"
+#include "../Bot/World/WorldEventTactics.h"
 #include <set>
 #include "ClassicSpec.h"
 #include "BotAccountMgr.h"          // altbot (non-pool account) draft exemption
@@ -1155,7 +1156,9 @@ void BotQueueFiller::AutoJoinTick(uint32 now_ms)
             int32 const mine = int32(ti.queued[team_idx]), other = int32(ti.queued[1 - team_idx]);
             // Fill the shorter side first, then concentrate on the fuller queue so a match forms
             // instead of spreading bots thinly over every type; jitter breaks ties.
-            int32 const score = (other - mine) * 100 + (mine + other) * 5 + int32(urand(0, 9));
+            int32 const score = (other - mine) * 100 + (mine + other) * 5 + int32(urand(0, 9))
+                // A Call to Arms weekend (world event tactics): bots go where the bonus honor is, as players do.
+                + (::Playerbot::WorldEventTactics::CallToArms(ti.id) ? 400 : 0);
             if (score > best_score) { best_score = score; best = &ti; }
         }
         if (!best) continue;

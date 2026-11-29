@@ -39,6 +39,7 @@
 #include "Fleet/Gathering.h"
 #include "Fleet/StrangerBoard.h"
 #include "Random.h"
+#include <cmath>
 #include "Bot/ClassicUpkeep.h"
 #include "Bot/ShareMobs.h"
 #include "Bot/ChannelTalk.h"
@@ -1974,10 +1975,59 @@ bool PartyFollowFire(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView cons
     return false;
 }
 
+// ---------- idle:world_event_linger ----------
+// A bot visiting a world event (Bot/World/WorldEventTactics.h) walks the last yards in and then strolls about the site, a few yards
+// at a time, like a player looking round the Faire, until its while is up. Below the quest giver rules (701-703), so the event's
+// quests are still taken and handed in there; above idle:pursue_quest_goal (698), which would walk it off to its own quests.
+bool WorldEventLingerGate(BotSnapshotView const& s, BotAI&, GroupSnapshotView const&, uint32)
+{
+    auto const& we = s.raw().world_event;
+    if (!we.valid || !s.is_alive() || s.in_combat() || s.map_id() != we.map) return false;
+    // On the way the travel pipeline brings it (elevators, the Undercity lifts, the Thunder Bluff mesas): only the last yards, once
+    // the travel goal has let go, are this rule's.
+    if (!we.arrived && s.raw().quest_log.objective_is_relocation) return false;
+    // Hurt or low on mana: the eat / drink / bandage rules below go first (the bot stays: nothing it does then walks it far).
+    if (s.hp_pct() < 70) return false;
+    if (s.max_power(0 /*POWER_MANA*/) > 0 && s.power_pct(0) < 50) return false;
+    float bx, by, bz; s.position(bx, by, bz);
+    return std::hypot(we.x - bx, we.y - by) <= std::max(150.0f, we.radius * 3.0f) && std::fabs(we.z - bz) < 40.0f;
+}
+
+bool WorldEventLingerFire(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView const&, BotIntentEmitter& emit, uint32 now_ms)
+{
+    auto const& we = s.raw().world_event;
+    float bx, by, bz; s.position(bx, by, bz);
+    float const d = std::hypot(we.x - bx, we.y - by);
+    ai.set_last_rule_fired("idle:world_event_linger");
+    if (d > we.radius)
+    {
+        emit.move_to(we.x, we.y, we.z, /*run*/ d > 30.0f);
+        return true;
+    }
+    // A stroll every half minute or so to a spot within the inner part of the site (one try key per 30 s slot: the action
+    // lockout itself is minutes long). The bot's own height: the path snaps it to the ground of a sloped site.
+    uint64 const key = (uint64(1) << 40) | (uint64(now_ms / 30000u) << 16) | we.event_id;
+    if (ai.action_recently_tried(BotAI::ActionKind::WanderToNode, key, now_ms))
+        return true;
+    float const ang = float(urand(0, 359)) * float(M_PI) / 180.0f;
+    float const r = float(urand(0, uint32(we.radius * 0.6f)));
+    emit.move_to(we.x + std::cos(ang) * r, we.y + std::sin(ang) * r, bz, /*run*/ false);
+    ai.note_action_retry(BotAI::ActionKind::WanderToNode, key, now_ms);
+    return true;
+}
+
 } // anonymous namespace
 
 void RegisterAmbientRules(IdleRuleRegistry& r)
 {
+    {
+        IdleRule rule;
+        rule.name     = "idle:world_event_linger";
+        rule.priority = 699;
+        rule.gate     = &WorldEventLingerGate;
+        rule.fire     = &WorldEventLingerFire;
+        r.register_rule(std::move(rule));
+    }
     {
         IdleRule rule;
         rule.name     = "idle:party_assist";

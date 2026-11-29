@@ -122,6 +122,7 @@ void FillEverything(BotSnapshot& s)
     s.profession_plan.crafts.push_back({});
     s.profession_plan.buys.push_back({});
     s.profession_plan.trip_valid = true;
+    s.world_event.valid = true;
 
     s.gossip.gossip_npc = s.guid;
     s.gossip.gossip_options.push_back({});
@@ -275,6 +276,7 @@ bool VerifyResetClearsAll()
     PB_RESET_CHECK(s.profession_plan.crafts.empty(), "profession_plan.crafts");
     PB_RESET_CHECK(s.profession_plan.buys.empty(), "profession_plan.buys");
     PB_RESET_CHECK(!s.profession_plan.trip_valid, "profession_plan.trip_valid");
+    PB_RESET_CHECK(!s.world_event.valid, "world_event.valid");
     PB_RESET_CHECK(s.quest_log.quests_index.empty(), "quest_log.quests_index");
     PB_RESET_CHECK(s.quest_log.current_objective.credit_alias_entries.empty(),
                    "quest_log.current_objective.credit_alias_entries");
