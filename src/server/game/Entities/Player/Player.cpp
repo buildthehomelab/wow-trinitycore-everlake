@@ -940,6 +940,9 @@ void Player::Update(uint32 p_time)
     Unit::Update(p_time);
     SetCanDelayTeleport(false);
 
+    // a camp rest that waited for a chair's seat move to land starts now, after Unit::Update's movement interrupts
+    GetSession()->UpdatePendingCampfireRest();
+
     UpdateParkedPet(p_time);
     UpdateCombatNameplates(p_time);
 
@@ -2163,6 +2166,38 @@ void Player::SetGMVisible(bool on)
 
     for (Channel* channel : m_channels)
         channel->SetInvisible(this, !on);
+
+    UpdateInvisibilityVisFlags();
+}
+
+void Player::UpdateInvisibilityVisFlags()
+{
+    // GM-invisible players get the invisibility spell's state visual so their own model renders
+    // the transparent look (like the invisibility potion) as a reminder the flag is on.
+    // Only the GM flag drives it: StateSpellVisualID goes to every viewer, and quest/phase
+    // invisibility auras on normal players must not turn them translucent for everyone.
+    // Magic static: map threads can reach this at the same time.
+    static int32 const gmVisualId = []() -> int32
+    {
+        for (uint32 spellId : { 11392u, 7870u, 66u, 3680u })   // Invisibility / Lesser Invisibility (potion + succubus + mage)
+            if (SpellInfo const* si = sSpellMgr->GetSpellInfo(spellId, DIFFICULTY_NONE))
+                if (uint32 v = si->GetSpellVisual(nullptr, nullptr))
+                    return int32(v);
+        return 0;
+    }();
+
+    bool show = !isGMVisible();
+    int32 cur = *m_unitData->StateSpellVisualID;
+    if (show && cur != gmVisualId && gmVisualId != 0)
+    {
+        SetUpdateFieldValue(m_values.ModifyValue(&Player::m_unitData).ModifyValue(&UF::UnitData::StateSpellVisualID), gmVisualId);
+        TC_LOG_INFO("commands.gm", "[gm-visual] {} invisible: StateSpellVisualID {} -> {}", GetName(), cur, gmVisualId);
+    }
+    else if (!show && cur == gmVisualId && gmVisualId != 0)  // only remove our own visual, quest/other state visuals are not ours to touch
+    {
+        SetUpdateFieldValue(m_values.ModifyValue(&Player::m_unitData).ModifyValue(&UF::UnitData::StateSpellVisualID), 0);
+        TC_LOG_INFO("commands.gm", "[gm-visual] {} visible: StateSpellVisualID {} -> 0", GetName(), cur);
+    }
 }
 
 bool Player::IsGroupVisibleFor(Player const* p) const
@@ -6988,8 +7023,14 @@ void Player::CheckAreaExplore()
         return;
     }
 
-    uint32 offset = areaEntry->AreaBit / PLAYER_EXPLORED_ZONES_BITS;
-    uint64 val = UI64LIT(1) << (areaEntry->AreaBit % PLAYER_EXPLORED_ZONES_BITS);
+    // An area without an exploration bit (AreaBit -1, possible through a hotfix) cannot be discovered, as in IsExploredArea and
+    // .explore. A bit past the end only grows the explored-zones field (a dynamic field, see AddExploredZones); the stores'
+    // index asserts AreaBit / 64 < PLAYER_EXPLORED_ZONES_SIZE (240) at start-up, the newest Forever areas reach 13340 / 64 = 208
+    if (areaEntry->AreaBit < 0)
+        return;
+
+    uint32 offset = uint32(areaEntry->AreaBit) / PLAYER_EXPLORED_ZONES_BITS;
+    uint64 val = UI64LIT(1) << (uint32(areaEntry->AreaBit) % PLAYER_EXPLORED_ZONES_BITS);
 
     if (offset >= m_activePlayerData->BitVectors->Values[PLAYER_DATA_FLAG_EXPLORED_ZONES_INDEX].Values.size()
         || !(m_activePlayerData->BitVectors->Values[PLAYER_DATA_FLAG_EXPLORED_ZONES_INDEX].Values[offset] & val))
@@ -9162,6 +9203,10 @@ void Player::CastAllObtainSpells()
         if (Item* item = GetItemByPos(INVENTORY_SLOT_BAG_0, slot))
             ApplyItemObtainSpells(item, true);
 
+    for (uint8 slot = KEYRING_SLOT_START; slot < KEYRING_SLOT_END; ++slot)
+        if (Item* item = GetItemByPos(INVENTORY_SLOT_BAG_0, slot))
+            ApplyItemObtainSpells(item, true);
+
     for (uint8 i = INVENTORY_SLOT_BAG_START; i < REAGENT_BAG_SLOT_END; ++i)
     {
         Bag* bag = GetBagByPos(i);
@@ -10852,7 +10897,20 @@ bool Player::IsInventoryPos(uint8 bag, uint8 slot)
         return true;
     if (bag == INVENTORY_SLOT_BAG_0 && (slot >= CHILD_EQUIPMENT_SLOT_START && slot < CHILD_EQUIPMENT_SLOT_END))
         return true;
+    if (IsKeyRingPos(bag, slot))
+        return true;
     return false;
+}
+
+bool Player::IsKeyRingPos(uint8 bag, uint8 slot)
+{
+    return bag == INVENTORY_SLOT_BAG_0 && (slot >= KEYRING_SLOT_START && slot < KEYRING_SLOT_END);
+}
+
+// what the client lets into its key ring: items of the Keys bag family (keys, not lockpicks or key-like quest items without it)
+bool Player::CanGoInKeyRing(ItemTemplate const* proto)
+{
+    return proto && (proto->GetBagFamily() & BAG_FAMILY_MASK_KEYS) != 0;
 }
 
 bool Player::IsEquipmentPos(uint8 bag, uint8 slot)
@@ -10936,6 +10994,10 @@ bool Player::IsValidPos(uint8 bag, uint8 slot, bool explicit_pos) const
 
         // bank bag slots
         if (slot >= BANK_SLOT_BAG_START && slot < BANK_SLOT_BAG_END)
+            return true;
+
+        // key ring slots
+        if (slot >= KEYRING_SLOT_START && slot < KEYRING_SLOT_END)
             return true;
 
         return false;
@@ -11241,8 +11303,13 @@ InventoryResult Player::CanStoreItem_InSpecificSlot(uint8 bag, uint8 slot, ItemP
             // prevent cheating
             if ((slot >= BUYBACK_SLOT_START && slot < BUYBACK_SLOT_END) || slot >= PLAYER_SLOT_END)
                 return EQUIP_ERR_WRONG_BAG_TYPE;
+            if (slot >= ACCOUNT_BANK_SLOT_BAG_END && slot < KEYRING_SLOT_START)
+                return EQUIP_ERR_WRONG_BAG_TYPE;
             if (slot < INVENTORY_SLOT_ITEM_END && slot >= INVENTORY_SLOT_ITEM_START + GetInventorySlotCount())
                 return EQUIP_ERR_NO_SLOT_AVAILABLE;
+            // the key ring takes keys only
+            if (IsKeyRingPos(bag, slot) && !CanGoInKeyRing(pProto))
+                return EQUIP_ERR_WRONG_BAG_TYPE;
         }
         else
         {
@@ -11504,6 +11571,7 @@ InventoryResult Player::CanStoreItem(uint8 bag, uint8 slot, ItemPosCountVec &des
 
     // not specific slot or have space for partly store only in specific slot
     uint8 inventorySlotEnd = INVENTORY_SLOT_ITEM_START + GetInventorySlotCount();
+    bool keyRing = CanGoInKeyRing(pProto);
 
     // in specific bag
     if (bag != NULL_BAG)
@@ -11513,6 +11581,13 @@ InventoryResult Player::CanStoreItem(uint8 bag, uint8 slot, ItemPosCountVec &des
         {
             if (bag == INVENTORY_SLOT_BAG_0)               // inventory
             {
+                if (keyRing)
+                {
+                    res = CanStoreItem_InInventorySlots(KEYRING_SLOT_START, KEYRING_SLOT_END, dest, pProto, count, true, pItem, bag, slot);
+                    if (Optional<InventoryResult> res2 = tryHandleInvStoreResult(res))
+                        return *res2;
+                }
+
                 res = CanStoreItem_InInventorySlots(CHILD_EQUIPMENT_SLOT_START, CHILD_EQUIPMENT_SLOT_END, dest, pProto, count, true, pItem, bag, slot);
                 if (Optional<InventoryResult> res2 = tryHandleInvStoreResult(res))
                     return *res2;
@@ -11536,6 +11611,14 @@ InventoryResult Player::CanStoreItem(uint8 bag, uint8 slot, ItemPosCountVec &des
         // search free slot in bag for place to
         if (bag == INVENTORY_SLOT_BAG_0)                     // inventory
         {
+            // search free slot - key ring case
+            if (keyRing)
+            {
+                res = CanStoreItem_InInventorySlots(KEYRING_SLOT_START, KEYRING_SLOT_END, dest, pProto, count, false, pItem, bag, slot);
+                if (Optional<InventoryResult> res2 = tryHandleInvStoreResult(res))
+                    return *res2;
+            }
+
             if (pItem && pItem->HasItemFlag(ITEM_FIELD_FLAG_CHILD))
             {
                 res = CanStoreItem_InInventorySlots(CHILD_EQUIPMENT_SLOT_START, CHILD_EQUIPMENT_SLOT_END, dest, pProto, count, false, pItem, bag, slot);
@@ -11563,6 +11646,13 @@ InventoryResult Player::CanStoreItem(uint8 bag, uint8 slot, ItemPosCountVec &des
     // search stack for merge to
     if (pProto->GetMaxStackSize() != 1)
     {
+        if (keyRing)
+        {
+            res = CanStoreItem_InInventorySlots(KEYRING_SLOT_START, KEYRING_SLOT_END, dest, pProto, count, true, pItem, bag, slot);
+            if (Optional<InventoryResult> res2 = tryHandleInvStoreResult(res))
+                return *res2;
+        }
+
         res = CanStoreItem_InInventorySlots(CHILD_EQUIPMENT_SLOT_START, CHILD_EQUIPMENT_SLOT_END, dest, pProto, count, true, pItem, bag, slot);
         if (Optional<InventoryResult> res2 = tryHandleInvStoreResult(res))
             return *res2;
@@ -11598,6 +11688,14 @@ InventoryResult Player::CanStoreItem(uint8 bag, uint8 slot, ItemPosCountVec &des
             if (Optional<InventoryResult> res2 = tryHandleBagStoreResult(res))
                 return *res2;
         }
+    }
+
+    // search free slot - key ring case (keys go on the key ring before any bag, like the client's own sorting)
+    if (keyRing)
+    {
+        res = CanStoreItem_InInventorySlots(KEYRING_SLOT_START, KEYRING_SLOT_END, dest, pProto, count, false, pItem, bag, slot);
+        if (Optional<InventoryResult> res2 = tryHandleInvStoreResult(res))
+            return *res2;
     }
 
     // search free slot - special bag case
@@ -11682,10 +11780,12 @@ InventoryResult Player::CanStoreItems(Item** items, int count, uint32* offending
 
     // counts
     uint32 inventoryCounts[INVENTORY_SLOT_ITEM_END - INVENTORY_SLOT_ITEM_START] = {};
+    uint32 keyRingCounts[KEYRING_SLOT_END - KEYRING_SLOT_START] = {};
     uint32 bagCounts[AsUnderlyingType(REAGENT_BAG_SLOT_END) - AsUnderlyingType(INVENTORY_SLOT_BAG_START)][MAX_BAG_SIZE] = {};
 
     // Item pointers
     Item* inventoryPointers[INVENTORY_SLOT_ITEM_END - INVENTORY_SLOT_ITEM_START] = {};
+    Item* keyRingPointers[KEYRING_SLOT_END - KEYRING_SLOT_START] = {};
     Item* bagPointers[AsUnderlyingType(REAGENT_BAG_SLOT_END) - AsUnderlyingType(INVENTORY_SLOT_BAG_START)][MAX_BAG_SIZE] = {};
 
     uint8 inventoryEnd = INVENTORY_SLOT_ITEM_START + GetInventorySlotCount();
@@ -11699,6 +11799,17 @@ InventoryResult Player::CanStoreItems(Item** items, int count, uint32* offending
         {
             inventoryCounts[i - INVENTORY_SLOT_ITEM_START] = item2->GetCount();
             inventoryPointers[i - INVENTORY_SLOT_ITEM_START] = item2;
+        }
+    }
+
+    // filling key ring
+    for (uint8 i = KEYRING_SLOT_START; i < KEYRING_SLOT_END; i++)
+    {
+        item2 = GetItemByPos(INVENTORY_SLOT_BAG_0, i);
+        if (item2 && !item2->IsInTrade())
+        {
+            keyRingCounts[i - KEYRING_SLOT_START] = item2->GetCount();
+            keyRingPointers[i - KEYRING_SLOT_START] = item2;
         }
     }
 
@@ -11749,10 +11860,29 @@ InventoryResult Player::CanStoreItems(Item** items, int count, uint32* offending
         if (res != EQUIP_ERR_OK)
             return res;
 
+        bool const keyRing = CanGoInKeyRing(pProto);
+
         // search stack for merge to
         if (pProto->GetMaxStackSize() != 1)
         {
             bool b_found = false;
+
+            for (int t = KEYRING_SLOT_START; keyRing && t < KEYRING_SLOT_END; ++t)
+            {
+                item2 = keyRingPointers[t - KEYRING_SLOT_START];
+                if (item2 && item2->CanBeMergedPartlyWith(pProto) == EQUIP_ERR_OK && keyRingCounts[t - KEYRING_SLOT_START] < pProto->GetMaxStackSize())
+                {
+                    keyRingCounts[t - KEYRING_SLOT_START] += remaining_count;
+                    remaining_count = keyRingCounts[t - KEYRING_SLOT_START] < pProto->GetMaxStackSize() ? 0 : keyRingCounts[t - KEYRING_SLOT_START] - pProto->GetMaxStackSize();
+
+                    b_found = remaining_count == 0;
+                    if (b_found)
+                        break;
+                }
+            }
+
+            if (b_found)
+                continue;
 
             for (int t = INVENTORY_SLOT_ITEM_START; t < inventoryEnd; ++t)
             {
@@ -11795,6 +11925,26 @@ InventoryResult Player::CanStoreItems(Item** items, int count, uint32* offending
                                 break;
                         }
                     }
+                }
+            }
+
+            if (b_found)
+                continue;
+        }
+
+        // key ring case
+        if (keyRing)
+        {
+            bool b_found = false;
+            for (int t = KEYRING_SLOT_START; t < KEYRING_SLOT_END; ++t)
+            {
+                if (keyRingCounts[t - KEYRING_SLOT_START] == 0)
+                {
+                    keyRingCounts[t - KEYRING_SLOT_START] = remaining_count;
+                    keyRingPointers[t - KEYRING_SLOT_START] = item;
+
+                    b_found = true;
+                    break;
                 }
             }
 
@@ -13379,31 +13529,35 @@ uint32 Player::DestroyItemCount(uint32 itemEntry, uint32 count, bool update, boo
         GetName(), GetGUID().ToString(), itemEntry, count);
     uint32 remcount = 0;
 
-    // in inventory
+    // in inventory: backpack, then key ring
     uint8 inventoryEnd = INVENTORY_SLOT_ITEM_START + GetInventorySlotCount();
-    for (uint8 i = INVENTORY_SLOT_ITEM_START; i < inventoryEnd; ++i)
+    std::array<std::pair<uint8, uint8>, 2> const inventoryRanges = { { { INVENTORY_SLOT_ITEM_START, inventoryEnd }, { KEYRING_SLOT_START, KEYRING_SLOT_END } } };
+    for (auto [rangeStart, rangeEnd] : inventoryRanges)
     {
-        if (Item* item = GetItemByPos(INVENTORY_SLOT_BAG_0, i))
+        for (uint8 i = rangeStart; i < rangeEnd; ++i)
         {
-            if (item->GetEntry() == itemEntry && !item->IsInTrade())
+            if (Item* item = GetItemByPos(INVENTORY_SLOT_BAG_0, i))
             {
-                if (item->GetCount() + remcount <= count)
+                if (item->GetEntry() == itemEntry && !item->IsInTrade())
                 {
-                    // all items in inventory can unequipped
-                    remcount += item->GetCount();
-                    DestroyItem(INVENTORY_SLOT_BAG_0, i, update);
+                    if (item->GetCount() + remcount <= count)
+                    {
+                        // all items in inventory can unequipped
+                        remcount += item->GetCount();
+                        DestroyItem(INVENTORY_SLOT_BAG_0, i, update);
 
-                    if (remcount >= count)
-                        return remcount;
-                }
-                else
-                {
-                    item->SetCount(item->GetCount() - count + remcount);
-                    ItemRemovedQuestCheck(item->GetEntry(), count - remcount);
-                    if (IsInWorld() && update)
-                        item->SendUpdateToPlayer(this);
-                    item->SetState(ITEM_CHANGED, this);
-                    return count;
+                        if (remcount >= count)
+                            return remcount;
+                    }
+                    else
+                    {
+                        item->SetCount(item->GetCount() - count + remcount);
+                        ItemRemovedQuestCheck(item->GetEntry(), count - remcount);
+                        if (IsInWorld() && update)
+                            item->SendUpdateToPlayer(this);
+                        item->SetState(ITEM_CHANGED, this);
+                        return count;
+                    }
                 }
             }
         }
@@ -13578,6 +13732,12 @@ void Player::DestroyZoneLimitedItem(bool update, uint32 new_zone)
     // in inventory
     uint8 inventoryEnd = INVENTORY_SLOT_ITEM_START + GetInventorySlotCount();
     for (uint8 i = INVENTORY_SLOT_ITEM_START; i < inventoryEnd; i++)
+        if (Item* pItem = GetItemByPos(INVENTORY_SLOT_BAG_0, i))
+            if (pItem->IsLimitedToAnotherMapOrZone(GetMapId(), new_zone))
+                DestroyItem(INVENTORY_SLOT_BAG_0, i, update);
+
+    // in key ring
+    for (uint8 i = KEYRING_SLOT_START; i < KEYRING_SLOT_END; i++)
         if (Item* pItem = GetItemByPos(INVENTORY_SLOT_BAG_0, i))
             if (pItem->IsLimitedToAnotherMapOrZone(GetMapId(), new_zone))
                 DestroyItem(INVENTORY_SLOT_BAG_0, i, update);
@@ -17918,6 +18078,18 @@ void Player::AdjustQuestObjectiveProgress(Quest const* quest)
             case QUEST_OBJECTIVE_CRITERIA_TREE:
                 if (m_questObjectiveCriteriaMgr->HasCompletedObjective(&obj))
                     SetQuestObjectiveData(obj, 1);
+                break;
+            case QUEST_OBJECTIVE_AREA_TRIGGER_ENTER:
+                // already standing inside the area when the quest is taken (e.g. the quest starts from an object in it):
+                // no enter event will come, so count it now
+                for (AreaTrigger const* areaTrigger : GetInsideAreaTriggers())
+                {
+                    if (areaTrigger->GetEntry() == uint32(obj.ObjectID))
+                    {
+                        SetQuestObjectiveData(obj, 1);
+                        break;
+                    }
+                }
                 break;
             default:
                 break;
@@ -25983,6 +26155,21 @@ void Player::SetResurrectRequestData(WorldObject const* caster, uint32 health, u
     _resurrectionData.reset(new ResurrectionData());
     _resurrectionData->GUID = caster->GetGUID();
     _resurrectionData->Location.WorldRelocate(*caster);
+    // The player comes up where the caster stands. A caster whose position the server moved (a bot, ended on a navmesh point) can stand
+    // a little under the floor model that the client collides with: the player put there fell through the floor (row 359, Tasko 0.1.39,
+    // about half of the bot resurrections, in the world and in dungeons). A surface within the caster's own height above its feet is the
+    // floor it stands on, so the spot goes up onto it; never down, and a caster standing on the floor keeps its own spot.
+    if (float const height = caster->GetCollisionHeight(); height > 0.0f)
+    {
+        float const z = _resurrectionData->Location.GetPositionZ();
+        float const floor = caster->GetMapHeight(caster->GetPositionX(), caster->GetPositionY(), z + height - Z_OFFSET_FIND_HEIGHT, true, height);
+        if (floor > z + 0.05f && floor <= z + height)
+        {
+            TC_LOG_INFO("entities.player", "Player::SetResurrectRequestData: {} resurrects {} from z {:.2f} under the floor at {:.2f} (map {})",
+                caster->GetName(), GetName(), z, floor, caster->GetMapId());
+            _resurrectionData->Location.Relocate(caster->GetPositionX(), caster->GetPositionY(), floor, caster->GetOrientation());
+        }
+    }
     _resurrectionData->Health = health;
     _resurrectionData->Mana = mana;
     _resurrectionData->Aura = appliedAura;
@@ -26794,6 +26981,8 @@ void Player::UpdateObjectVisibility(bool forced)
     // Prevent updating visibility if player is not in world (example: LoadFromDB sets drunkstate which updates invisibility while player is not in map)
     if (!IsInWorld())
         return;
+
+    UpdateInvisibilityVisFlags();
 
     if (!forced)
         AddToNotify(NOTIFY_VISIBILITY_CHANGED);
@@ -33324,6 +33513,10 @@ Pet* Player::SummonPet(uint32 entry, Optional<PetSaveMode> slot, float x, float 
     pet->SetFullHealth();
     pet->SetFullPower(POWER_MANA);
     pet->SetPetNameTimestamp(uint32(GameTime::GetGameTime()));
+
+    // Classic 1.60: a pet made next to an owner on a ship rides the ship (Pet::LoadPetFromDB)
+    if (TransportBase* transport = GetTransport())
+        transport->AddPassenger(pet, transport->GetPositionOffsetTo(pet->GetPosition()));
 
     map->AddToMap(pet->ToCreature());
 
