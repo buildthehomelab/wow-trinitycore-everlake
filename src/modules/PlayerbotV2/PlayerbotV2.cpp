@@ -65,6 +65,7 @@
 #include "Util.h"
 #include "Bot/AddonHint.h"
 #include "Bot/BotTextMgr.h"
+#include "Bot/BotPlaceNotes.h"
 #include "Api/BotLanguage.h"
 #include "Chat.h"
 #include "Bot/BotIntent.h"
@@ -934,6 +935,8 @@ void Module::Init()
     // The bots' speech lines (shared DB, migration 0019). Loaded before any bot can tick; read-only
     // afterwards, so bot workers and the world thread read it without a lock.
     BotTextMgr::instance().Load();
+    // Per-dungeon / raid notes for the bots' chat model (shared DB, migration 0065). World thread only.
+    BotPlaceNotes::Load();
     // Which language each player reads the bots' replies in (Api/BotLanguage.h).
     BotLanguage::Load();
 

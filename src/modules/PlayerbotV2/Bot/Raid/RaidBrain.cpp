@@ -6910,6 +6910,28 @@ static void FillRaidRoles(uint64_t key, detail::Plan const& plan, uint32_t now_m
                     changes.size() ? " (counts above are before the fill)" : ", no unset companion left to fill from");
 }
 
+namespace {
+// How far from the bot fighting a world boss a member of its group may be and still get raid orders (a continent has no instance walls).
+constexpr float kWorldBossPlanRange = 150.0f;
+
+// The living boss of `rules` (a world boss on its continent) or one of its listed adds (a Priority row: Taerar's Shades fight while he is
+// away) that `p` is in combat with; nullptr when none.
+Unit* WorldBossEngaged(Player* p, RaidRules const& rules)
+{
+    for (auto const& [guid, ref] : p->GetCombatManager().GetPvECombatRefs())
+    {
+        Unit* other = ref->GetOther(p);
+        if (!other || !other->IsAlive() || other->IsPlayer())
+            continue;
+        uint32_t const entry = other->GetEntry();
+        if (std::find(rules.bosses.begin(), rules.bosses.end(), entry) != rules.bosses.end() ||
+            std::any_of(rules.priority.begin(), rules.priority.end(), [entry](Priority const& pr) { return pr.enemy == entry; }))
+            return other;
+    }
+    return nullptr;
+}
+} // namespace
+
 void Brain::Update(uint32_t now_ms)
 {
     if (now_ms - last_plan_ms_ < kPlanIntervalMs)
@@ -6932,7 +6954,7 @@ void Brain::Update(uint32_t now_ms)
     ForgetVoiceClocks(now_ms);
 
     // Bucket bots on raid maps that have rules by (group, map).
-    struct Bucket { Group* group = nullptr; uint32_t mapId = 0; uint64_t refBot = 0; Player* ref = nullptr; };
+    struct Bucket { Group* group = nullptr; uint32_t mapId = 0; uint64_t refBot = 0; Player* ref = nullptr; float refDist = 1e9f; };
     std::map<uint64_t, Bucket> buckets;
     Services::Registry().for_each([&](BotId id, BotRegistryEntry const& entry)
     {
@@ -6943,16 +6965,28 @@ void Brain::Update(uint32_t now_ms)
             return;
         Group* group = p->GetGroup();
         Map* map = p->GetMap();
-        if (!group || !map || !map->IsDungeon() || !RulesForMap(map->GetId()))
+        if (!group || !map)
+            return;
+        RaidRules const* rules = RulesForMap(map->GetId());
+        if (!rules)
+            return;
+        // A continent (the world bosses' rules, RaidEncounterData_WORLD.cpp): only a bot fighting one of its bosses opens the plan, and it
+        // is the plan's reference, so the members near it are the ones planned for (see the member loop below).
+        bool const worldBoss = !map->IsDungeon();
+        Unit* engaged = worldBoss ? WorldBossEngaged(p, *rules) : nullptr;
+        if (worldBoss && !engaged)
             return;
         uint64_t const key = (group->GetGUID().GetCounter() << 16) ^ uint64_t(map->GetId());
         Bucket& b = buckets[key];
         b.group = group;
         b.mapId = map->GetId();
-        if (!b.refBot)
+        // On a continent the reference is the engaged bot nearest its boss (a feared or far-off hunter is not the fight's centre).
+        float const d = engaged ? p->GetDistance(engaged) : 0.0f;
+        if (!b.refBot || (worldBoss && d < b.refDist))
         {
             b.refBot = id;
             b.ref = p;
+            b.refDist = d;
         }
     });
 
@@ -6983,6 +7017,9 @@ void Brain::Update(uint32_t now_ms)
         {
             Player* p = ref.GetSource();
             if (!p || !p->IsAlive() || !p->IsInWorld() || p->IsBeingTeleported() || p->GetMap() != b.ref->GetMap())
+                continue;
+            // On a continent the group can be spread over the whole map: only the members at the world boss fight are planned for.
+            if (!b.ref->GetMap()->IsDungeon() && p->GetDistance(b.ref) > kWorldBossPlanRange)
                 continue;
             Member m;
             m.p = p;

@@ -9980,7 +9980,7 @@ std::shared_ptr<BotSnapshot const> BotSnapshotBuilder::Build(Player* p, BotAI* b
             if (!other) continue;
             bool carries_alliance_flag = other->HasAura(23335);
             bool carries_horde_flag    = other->HasAura(23333);
-            bool carries_eots_flag     = other->HasAura(34976);
+            bool carries_eots_flag     = other->HasAura(34976) || other->HasAura(1284560);   // 1284560: the Darkspear Islands flag (Forever)
             // Temple of Kotmogu orb bearers (BG audit ToK blocker): the four
             // orbs are FLAGSTAND (type 24) GOs that are Delete()d on pickup, so
             // the GO path above never sees them, and the orb pickup spells

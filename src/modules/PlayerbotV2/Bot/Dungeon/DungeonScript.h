@@ -275,7 +275,43 @@ struct DungeonAdvice
     // that sits LOWER than the rest of the wing (Deadmines harbor floor = z<30,
     // gauntlet = z57-62 → set 30.0). Requires route_waypoints to be set too.
     float tight_engage_below_z = 0.0f;
+
+    // Pull-back spots (DB: {SharedDb}.playerbot_v2_place_tactic, kind 'pull_back'; DungeonScriptMgr::LoadPlaceTactics). A pack
+    // whose pulled mob stands within `radius` of (x, y, z) is always pulled back, whatever its size, and the tank runs it back to
+    // (rx, ry, rz) instead of the healer's spot: the place a player would take it (the Deadmines foundry: up the ramp, out of the
+    // reach of the other packs on the floor). The idle:tank_pull_next and dungeon pack-stop pulls read it (FindPullBackSpot), in a
+    // 5-man only: a raid's pulls do not use pull backs, so these rows do nothing there.
+    struct PullBackSpot
+    {
+        float x = 0.f, y = 0.f, z = 0.f;     // the area the pack stands in
+        float radius = 0.f;
+        float rx = 0.f, ry = 0.f, rz = 0.f;  // where the tank brings it
+    };
+    std::vector<PullBackSpot> pull_back_spots;
 };
+
+// One pull back to a hand-written spot for this mob may start: true for the first two within 10 minutes, false
+// after that, so a mob the opener never brings (out of sight, missed, never aggroes) is not pulled back again every time the order
+// times out; the tank then pulls it the usual way. Any thread (bot workers); a lock guards the counts.
+// The mob is (map instance id, creature guid low part): low parts restart in every map instance, so both are needed.
+bool TakePullBackSpotTry(uint32_t instance_id, uint64_t mob_low, uint32_t now_ms);
+
+// The pull-back spot whose area holds (x, y, z) (within its radius in 2D and 15 y in height), the nearest when several do; null
+// when none does.
+inline DungeonAdvice::PullBackSpot const* FindPullBackSpot(DungeonAdvice const& a, float x, float y, float z)
+{
+    DungeonAdvice::PullBackSpot const* best = nullptr;
+    float best_d = 0.f;
+    for (DungeonAdvice::PullBackSpot const& p : a.pull_back_spots)
+    {
+        float const dx = x - p.x, dy = y - p.y, dz = z - p.z;
+        float const d = dx * dx + dy * dy;
+        if (d > p.radius * p.radius || dz * dz > 15.f * 15.f)
+            continue;
+        if (!best || d < best_d) { best = &p; best_d = d; }
+    }
+    return best;
+}
 
 // Abstract per-dungeon override. Subclasses live in
 // Bot/Dungeon/Scripts/<region>/<dungeon>.cpp and self-register at
@@ -409,6 +445,12 @@ public:
     // Returns the number of links loaded.
     size_t LoadNavLinks();
 
+    // Load the hand-written per-dungeon tactics ({SharedDb()}.playerbot_v2_place_tactic, migration 0066): kill first, interrupt,
+    // crowd control, step out of, ignore, pull one at a time, and the pull-back spots. GetAdvice merges a map's rows into every
+    // advice for it; its kill-first rows go to the front of the kill order, ahead of the scripts'. Same hot-reload pattern as the
+    // routes; called at init and from `.playerbot reloadroutes` / `.playerbot reload`. Returns the number of rows loaded.
+    size_t LoadPlaceTactics();
+
     // Immutable snapshot of the per-map nav links (nullptr-safe; may be empty).
     // Readers copy the shared_ptr under a brief shared_lock, then read lock-free.
     using NavLinkTable = std::unordered_map<uint32_t, std::vector<NavLink>>;
@@ -456,6 +498,9 @@ private:
     // and mutex as the routes; hop-cooldown map guarded by the same mutex
     // (exclusive) — touched only when a hop actually fires (rare).
     std::shared_ptr<NavLinkTable const> nav_links_;
+    // DB-authored tactics per map id (LoadPlaceTactics), merged by GetAdvice. Same publish-by-swap pattern and mutex as the routes.
+    using PlaceTacticTable = std::unordered_map<uint32_t, DungeonAdvice>;
+    std::shared_ptr<PlaceTacticTable const> place_tactics_;
     std::unordered_map<uint64_t, uint32_t> link_hop_until_ms_;
     mutable std::shared_mutex routes_mutex_;
 };

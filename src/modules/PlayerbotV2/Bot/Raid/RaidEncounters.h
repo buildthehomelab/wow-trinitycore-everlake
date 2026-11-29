@@ -533,5 +533,9 @@ void RegisterNaxxramas(RaidRules& rules);
 void RegisterTempleOfAhnQiraj(RaidRules& rules);
 void RegisterRuinsOfAhnQiraj(RaidRules& rules);
 void RegisterZulGurub(RaidRules& rules);
+// Open-world raid bosses (RaidEncounterData_WORLD.cpp), keyed by continent: map 0 (Lord Kazzak and the Dragons of Nightmare) and map 1
+// (Azuregos and the dragons). The raid brain plans there only for a group fighting one of their bosses (WorldBossEngaged).
+void RegisterWorldBossesEasternKingdoms(RaidRules& rules);
+void RegisterWorldBossesKalimdor(RaidRules& rules);
 
 } // namespace Playerbot::Raid

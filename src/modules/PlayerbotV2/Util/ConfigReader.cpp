@@ -276,6 +276,7 @@ void ConfigReader::apply_from_loaded_config()
         m.history_minutes   = uint32(std::clamp<int32>(c.GetIntDefault("Playerbot.ChatModel.HistoryMinutes", 10, true), 1, 240));
         m.language          = c.GetStringDefault("Playerbot.ChatModel.Language", "auto", true);
         m.extra_prompt      = c.GetStringDefault("Playerbot.ChatModel.ExtraPrompt", "", true);
+        m.place_notes       = c.GetBoolDefault("Playerbot.ChatModel.PlaceNotes", true, true);
     }
     {
         BridgeConfig& b = bridge_;

@@ -4,6 +4,8 @@
 #include "ClassicSpec.h"
 #include "../Bot/ClassTables.h"  // canonical IsTankSpec / IsHealerSpec
 #include "../Services.h"                    // Lifecycle() accessor
+#include "../Bot/BotAI.h"                  // a member's outdoor lead pull back
+#include "../Bot/BotRegistry.h"
 #include "../Fleet/BotIdentityRegistry.h"   // is_bot definition (Services.h fwd-declares)
 #include "../Threading/SnapshotPublisher.h"  // a bot paladin's owner picks
 #include "Player.h"
@@ -425,6 +427,12 @@ std::shared_ptr<GroupSnapshot const> GroupSnapshotBuilder::Build(Player* p, Snap
                 m.ship_guid = ship->GetGUID();
             m.is_alive     = mp->IsAlive();
             m.rez_pending  = mp->IsResurrectRequested();
+            if (m.is_bot)
+                if (BotAI const* bai = Services::Registry().ai(slot.guid.GetCounter()); bai && bai->pull_back_active())
+                {
+                    BotAI::PullBackPlan const pb = bai->pull_back_plan();
+                    m.world_lead_pulling_back = pb.active && pb.world_lead && pb.phase != BotAI::PullBackPhase::Hold;
+                }
             m.is_ghost     = mp->HasPlayerFlag(PLAYER_FLAGS_GHOST);
             // A bot paladin's owner picks, from its last snapshot (one tick old at most), so the other paladins plan around them.
             if (m.is_bot && m.cls == CLASS_PALADIN)

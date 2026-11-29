@@ -894,6 +894,17 @@ void BotAI::update_group_fight(BotSnapshotView s, GroupSnapshotView g)
     in.fight_age_ms = group_fight_since_ms_ ? now_ms - group_fight_since_ms_ : 0;
 
     uint32 const order_age = now_ms - last_owner_command_ms();
+    bool world_pull_hold = false;
+    if (!s.is_in_instance())
+        if (auto const* mems = g.members())
+            for (auto const& m : *mems)
+                if (m.world_lead_pulling_back && m.guid != s.guid() && m.map_id == s.map_id())
+                {
+                    float bx, by, bz;
+                    s.position(bx, by, bz);
+                    if (std::hypot(m.x - bx, m.y - by) <= 60.0f)   // a tank pulling far off holds nobody here
+                        world_pull_hold = true;
+                }
     // A mob on this bot or on a member who is not the tank: the pull has come loose and the group fights it (rule 1), so the hold for
     // the tank's pull back no longer applies (wc_cobrahn_led 0.1.27 set B: the hunter and mage stayed held 8 s while a Deviate Viper
     // and Adder killed the priest next to the return point).
@@ -925,6 +936,10 @@ void BotAI::update_group_fight(BotSnapshotView s, GroupSnapshotView g)
     // still heals; a mob loose on the group is fought (loose_on_group).
     else if (!loose_on_group && s.raw().pve_order.active && s.raw().pve_order.tank_pulling_back && effective_role(s) != Role::Healer)
         in.order = GroupFight::Order::PullBack;
+    // The same hold outdoors, where no coordinator plans: a bot tank of the group brings a pack back on its own lead ("lead on" on a
+    // continent, States::WorldLeadPull).
+    else if (!loose_on_group && world_pull_hold && effective_role(s) != Role::Healer)
+        in.order = GroupFight::Order::PullBack;
     // The rest of the group holds while the tank brings the mob back, until the leader's Attack or a later order; a healer still heals
     // (rule 2) and a tank still takes the mobs (rule 5: a raid's Pull hands the fight back to the tanks without an icon too).
     else if (!loose_on_group &&
@@ -946,7 +961,7 @@ void BotAI::update_group_fight(BotSnapshotView s, GroupSnapshotView g)
     else if (owner_follow_order())
         in.order = GroupFight::Order::Follow;
     in.order_age_ms = (owner_no_fight() || in.order == GroupFight::Order::Flee || in.order == GroupFight::Order::Fallback ||
-                       (in.order == GroupFight::Order::PullBack && (pull_back_active() ||
+                       (in.order == GroupFight::Order::PullBack && (pull_back_active() || world_pull_hold ||
                         (s.raw().pve_order.active && s.raw().pve_order.tank_pulling_back)))) ? 0u
                     : in.order == GroupFight::Order::PullBack ? now_ms - owner_pull_ms() : order_age;
 

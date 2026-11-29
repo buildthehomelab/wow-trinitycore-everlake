@@ -24,7 +24,11 @@ Applied in ascending numeric order; each file records itself in
 - `0040_companion_talent_code.sql` — `playerbot_v2_character.companion_talents`: a companion's own talent build, given as a Wowhead Forever talent calculator code (`change talents <link>`), kept across relog and restart
 - `0041_bot_text_fixes.sql` — (shared DB) removes stock lines that read as nonsense or as a bot: the `suggest_something` line that was only `%zone_name`, and "dont ask me %s, im just a bot"
 - `0042_bot_text_meta_lines.sql` — (shared DB) removes four "not understood" replies that talk about the chat like a program ("getting confused from chat again", "i will attempt to understand that comment", ...)
-- `0065`–`0072` — taken by the bot-tactics work (place notes and tactics, routes, quest tactics; 0069–0072 reserved), not in this list until it lands
+- `0043`–`0053` — dungeon routes (Forever dungeons, Dire Maul, Blackrock Depths, Upper Blackrock Spire, Sunken Temple, Maraudon)
+- `0065_place_notes.sql` — (shared DB) `playerbot_v2_place_note`: per-dungeon / raid / battleground / arena notes (bosses in order, doors, the fights that wipe groups, the objective) added to the bots' chat-model instructions inside that map (Bot/BotPlaceNotes.h). Numbered past upstream forever-bots' 0063-0064
+- `0066_place_tactics.sql` — (shared DB) `playerbot_v2_place_tactic`: hand-written per-dungeon tactics merged into the bots' dungeon advice (kill first, interrupt, cc, avoid_aura, ignore, pull_alone, pull_back spots): pull-back spots for the crowded rooms of every classic and Forever dungeon, and kill-first / cc / pull-alone rows from the Wowhead Forever dungeon guides
+- `0067_excavation_ruins_scholomance_routes.sql` — (shared DB) dungeon routes for Excavation Site: Wetlands (map 2998), Ruins of Lordaeron (map 2999) and Scholomance (map 289), built from their navmesh with mmap_probe
+- `0068`–`0072` — reserved for the bot-tactics work (quest, profession, auction house and queue tactics), not in this list until it lands
 - Karrz1/ForeverCore 0.1.40, renumbered (his number in brackets; his 0067 is our 9003, already applied):
   - `0073_companion_owner_orders.sql` [0060] — `playerbot_v2_character.owner_orders`: a companion's standing "loot all" and "gather on" orders, kept across relog, `.bot call` and restart. The worldserver refuses to start the module without it (`kRequiredCharactersMigration`)
   - `0074_drowned_city_marrow_crumb.sql` [0061] — (shared DB) Drowned City route crumb 107 off Deathless Marrow's dais

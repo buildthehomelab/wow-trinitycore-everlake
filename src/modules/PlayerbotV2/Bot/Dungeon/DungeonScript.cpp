@@ -3,10 +3,13 @@
 #include "../BotSnapshot.h"
 #include "../ClassTables.h"       // IsVanillaRealm
 #include "Tactics/DungeonTactics.h"
+#include "../Raid/RaidEncounters.h"
 #include "DatabaseEnv.h"
 #include "Config.h"
 #include "Log.h"
 #include <algorithm>
+#include <mutex>
+#include <unordered_map>
 
 namespace Playerbot {
 
@@ -80,6 +83,11 @@ DungeonScript const* DungeonScriptMgr::GetScriptFor(uint32_t map_id, uint32_t di
 }
 
 namespace {
+inline void cat_lists(std::vector<uint32_t>& d, std::vector<uint32_t> const& s)
+{
+    d.insert(d.end(), s.begin(), s.end());
+}
+
 inline void MergeAdvice(DungeonAdvice& dst, DungeonAdvice const& src)
 {
     auto cat = [](std::vector<uint32_t>& d, std::vector<uint32_t> const& s)
@@ -155,6 +163,28 @@ DungeonAdvice DungeonScriptMgr::GetAdvice(BotSnapshotView const& s) const
     // an entry a script lists keeps its place at the front.
     if (DungeonTacticsEnabled())
         Tactics::AppendAdvice(s.map_id(), merged);
+    // The hand-written tactics of the shared DB (LoadPlaceTactics): their kill-first entries lead the kill order, the rest add on.
+    {
+        std::shared_ptr<PlaceTacticTable const> tactics;
+        {
+            std::shared_lock<std::shared_mutex> lock(routes_mutex_);
+            tactics = place_tactics_;
+        }
+        if (tactics)
+            if (auto it = tactics->find(s.map_id()); it != tactics->end())
+            {
+                DungeonAdvice const& t = it->second;
+                merged.high_priority_kill_entries.insert(merged.high_priority_kill_entries.begin(),
+                                                         t.high_priority_kill_entries.begin(), t.high_priority_kill_entries.end());
+                // Only the kinds LoadPlaceTactics fills.
+                cat_lists(merged.mandatory_interrupt_spells, t.mandatory_interrupt_spells);
+                cat_lists(merged.cc_priority_entries, t.cc_priority_entries);
+                cat_lists(merged.dangerous_auras, t.dangerous_auras);
+                cat_lists(merged.pull_separately_entries, t.pull_separately_entries);
+                cat_lists(merged.ignore_entries, t.ignore_entries);
+                merged.pull_back_spots.insert(merged.pull_back_spots.end(), t.pull_back_spots.begin(), t.pull_back_spots.end());
+            }
+    }
     // Per-tick dedup: cleans up 16+ scripts with copy-paste duplicate
     // spell IDs in mandatory_interrupt_spells / 9 with duplicates in
     // dangerous_auras / 3 in high_priority_kill_entries. The consumer
@@ -241,6 +271,98 @@ size_t DungeonScriptMgr::LoadGeneratedRoutes()
         TC_LOG_INFO("playerbot.v2",
             "[DungeonRoutes] loaded {} route waypoint(s) across {} dungeon(s).",
             count, dungeon_count);
+    return count;
+}
+
+bool TakePullBackSpotTry(uint32_t instance_id, uint64_t mob_low, uint32_t now_ms)
+{
+    uint64_t const key = (uint64_t(instance_id) << 40) ^ mob_low;
+    constexpr uint32_t kWindowMs = 10u * 60u * 1000u;
+    constexpr uint8_t kMaxTries = 2;
+    struct Tries { uint32_t first_ms = 0; uint8_t n = 0; };
+    static std::mutex mtx;
+    static std::unordered_map<uint64_t, Tries> tries;
+    std::lock_guard<std::mutex> lk(mtx);
+    if (tries.size() > 4096)
+        for (auto it = tries.begin(); it != tries.end();)
+            it = now_ms - it->second.first_ms > kWindowMs ? tries.erase(it) : std::next(it);
+    Tries& t = tries[key];
+    if (t.n == 0 || now_ms - t.first_ms > kWindowMs)
+        t = Tries{ now_ms, 0 };
+    if (t.n >= kMaxTries)
+        return false;
+    ++t.n;
+    return true;
+}
+
+size_t DungeonScriptMgr::LoadPlaceTactics()
+{
+    // Rows: map_id, kind, value (a creature entry or spell id), the area (x, y, z, radius) and return point (rx, ry, rz) of a
+    // pull-back spot. Unknown kinds are logged and skipped. Built off-lock, published with one swap, as the routes are.
+    auto fresh = std::make_shared<PlaceTacticTable>();
+    size_t count = 0;
+    QueryResult result = CharacterDatabase.Query(fmt::format(
+        "SELECT map_id, kind, value, x, y, z, radius, rx, ry, rz FROM {}.playerbot_v2_place_tactic WHERE enabled <> 0 ORDER BY map_id, id",
+        SharedDb()).c_str());
+    if (result)
+    {
+        do
+        {
+            Field* f = result->Fetch();
+            uint32_t const map = f[0].GetUInt32();
+            std::string const kind = f[1].GetString();
+            uint32_t const value = f[2].GetUInt32();
+            // A raid map's kill order, crowd control and movement belong to its raid rules (Bot/Raid, ApplyRaidAdvice): a kill-first row
+            // in front of their weighted, per-role priorities, a cc or step-out row beside the raid brain's, or a pull back (raids never
+            // pull back) would fight them. Only interrupts and ignores are merged there.
+            if (Raid::RulesForMap(map) && map != 0 && map != 1 && kind != "interrupt" && kind != "ignore")   // 0 / 1: the continents' world-boss rules
+            {
+                TC_LOG_ERROR("playerbot.v2", "[PlaceTactics] map {} is a raid with its own raid rules: kind '{}' (value {}) skipped, "
+                             "only interrupt and ignore rows apply there", map, kind, value);
+                continue;
+            }
+            DungeonAdvice& a = (*fresh)[map];
+            if (kind == "kill_first")        a.high_priority_kill_entries.push_back(value);
+            else if (kind == "interrupt")    a.mandatory_interrupt_spells.push_back(value);
+            else if (kind == "cc")           a.cc_priority_entries.push_back(value);
+            else if (kind == "avoid_aura")   a.dangerous_auras.push_back(value);
+            else if (kind == "ignore")       a.ignore_entries.push_back(value);
+            else if (kind == "pull_alone")   a.pull_separately_entries.push_back(value);
+            else if (kind == "pull_back")
+            {
+                DungeonAdvice::PullBackSpot p;
+                p.x = f[3].GetFloat(); p.y = f[4].GetFloat(); p.z = f[5].GetFloat(); p.radius = f[6].GetFloat();
+                p.rx = f[7].GetFloat(); p.ry = f[8].GetFloat(); p.rz = f[9].GetFloat();
+                if (p.radius <= 0.f)
+                {
+                    TC_LOG_ERROR("playerbot.v2", "[PlaceTactics] map {} pull_back row has no radius: skipped", map);
+                    continue;
+                }
+                // A return point inside its own area would send the tank to pull from where it already stands.
+                DungeonAdvice self;
+                self.pull_back_spots.push_back(p);
+                if (FindPullBackSpot(self, p.rx, p.ry, p.rz))
+                {
+                    TC_LOG_ERROR("playerbot.v2", "[PlaceTactics] map {} pull_back row ({:.1f},{:.1f}) has its return point inside its own area: skipped",
+                                 map, p.x, p.y);
+                    continue;
+                }
+                a.pull_back_spots.push_back(p);
+            }
+            else
+            {
+                TC_LOG_ERROR("playerbot.v2", "[PlaceTactics] map {} unknown kind '{}' (value {}): skipped", map, kind, value);
+                continue;
+            }
+            ++count;
+        } while (result->NextRow());
+    }
+    size_t const maps = fresh->size();
+    {
+        std::unique_lock<std::shared_mutex> lock(routes_mutex_);
+        place_tactics_ = std::move(fresh);
+    }
+    TC_LOG_INFO("playerbot.v2", "[PlaceTactics] loaded {} hand-written dungeon tactic(s) across {} map(s).", count, maps);
     return count;
 }
 

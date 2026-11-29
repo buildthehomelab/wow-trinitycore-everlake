@@ -2491,12 +2491,12 @@ bool BotCommandParser::ApplyLeadOrder(Player* sender, std::string const& line, c
         want = BotAI::TankLead::Off;
     else
     {
-        answer.PSendSysMessage("%s", "Tank leads: say 'lead on' (your tank bot leads the dungeon), 'lead pause' (it holds) or 'lead off' (you lead again).");
+        answer.PSendSysMessage("%s", "Tank leads: say 'lead on' (your tank bot leads the dungeon, or pulls the elite packs near you outdoors), 'lead pause' (it holds) or 'lead off' (you lead again).");
         return true;
     }
     if (!extra.empty())
     {
-        answer.PSendSysMessage("%s", "Tank leads: say 'lead on' (your tank bot leads the dungeon), 'lead pause' (it holds) or 'lead off' (you lead again).");
+        answer.PSendSysMessage("%s", "Tank leads: say 'lead on' (your tank bot leads the dungeon, or pulls the elite packs near you outdoors), 'lead pause' (it holds) or 'lead off' (you lead again).");
         return true;
     }
     Group* grp = sender->GetGroup();
@@ -2599,6 +2599,11 @@ bool BotCommandParser::ApplyLeadOrder(Player* sender, std::string const& line, c
                                     "(or say 'go'). Say 'lead pause' to hold, 'lead off' to lead yourself.", name);
             else if (in_dungeon)
                 reply = fmt::format("{} leads the dungeon now: it pulls pack by pack and waits for you, and before a boss for a healer low on mana. Say 'lead pause' to hold, 'lead off' to lead yourself.", name);
+            else if (here && (here->GetId() == 0 || here->GetId() == 1))
+                // Outdoors (States::WorldLeadPull): the tank pulls the elite packs near the player; the lead goes on into a dungeon.
+                reply = fmt::format("{} leads out here: while you stand near it, it pulls the elite packs around you, packs of three or more back "
+                                    "to you, and waits for health and mana. You still walk the group from camp to camp. Say 'lead pause' to hold, "
+                                    "'lead off' to lead yourself.", name);
             else
                 reply = fmt::format("{} leads once you are inside a dungeon or a raid. Say 'lead off' to lead yourself.", name);
             break;

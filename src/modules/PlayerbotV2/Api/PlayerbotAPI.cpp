@@ -4476,7 +4476,7 @@ Result API::mount(uint32 mount_id)
     if (p_->isMoving())
         p_->StopMoving();
     // Mounting drops a battleground flag or orb the bot carries: never mount with one (WSG flag picked up and dropped five times).
-    for (uint32 carry_aura : { 23333u, 23335u, 34976u, 121164u, 121175u, 121176u, 121177u })
+    for (uint32 carry_aura : { 23333u, 23335u, 34976u, 121164u, 121175u, 121176u, 121177u, 1284560u })   // 1284560: Darkspear Islands flag
         if (p_->HasAura(carry_aura)) return Result::Locked;
     // One rule for battlegrounds (Battleground::GetMountRefusal): closed start doors or an indoor area, no distance radius. Players
     // are held to the same rule in Spell.cpp. One line per bot every 20 s says why a mount is refused (playtest, WSG 70291).

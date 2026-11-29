@@ -55,6 +55,14 @@ std::map<uint32_t, std::unique_ptr<RaidRules>>& Registry()
         naxx->name = "Naxxramas";
         RegisterNaxxramas(*naxx);
         rules[533] = std::move(naxx);
+
+        auto easternKingdoms = std::make_unique<RaidRules>();
+        RegisterWorldBossesEasternKingdoms(*easternKingdoms);
+        rules[0] = std::move(easternKingdoms);
+
+        auto kalimdor = std::make_unique<RaidRules>();
+        RegisterWorldBossesKalimdor(*kalimdor);
+        rules[1] = std::move(kalimdor);
     });
     return rules;
 }

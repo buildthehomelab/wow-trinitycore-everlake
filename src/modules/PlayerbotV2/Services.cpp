@@ -197,6 +197,7 @@ std::unique_ptr<BattlegroundScript> MakeBattleForGilneasScript();
 std::unique_ptr<BattlegroundScript> MakeTempleOfKotmoguScript();
 std::unique_ptr<BattlegroundScript> MakeSilvershardMinesScript();
 std::unique_ptr<BattlegroundScript> MakeDeephaulRavineScript();
+std::unique_ptr<BattlegroundScript> MakeDarkspearIslandsScript();
 // Arena scripts — one per BattlemasterList id; logic is shared.
 std::unique_ptr<BattlegroundScript> MakeNagrandArenaScript();
 std::unique_ptr<BattlegroundScript> MakeBladesEdgeArenaScript();
@@ -527,6 +528,7 @@ void Init()
     // are hot-reloadable via `.playerbot reloadroutes`.
     h->dungeons->LoadGeneratedRoutes();
     h->dungeons->LoadNavLinks();
+    h->dungeons->LoadPlaceTactics();
     // BG script registry — mirrors dungeon registry; empty registry
     // is fine (script-less BGs fall back to generic combat).
     h->battlegrounds = std::make_unique<BattlegroundScriptMgr>();
@@ -542,6 +544,7 @@ void Init()
     h->battlegrounds->Register(MakeSilvershardMinesScript());
     h->battlegrounds->Register(MakeDeephaulRavineScript());
     h->battlegrounds->Register(MakeSeethingShoreScript());
+    h->battlegrounds->Register(MakeDarkspearIslandsScript());   // Forever, BattlemasterList 1157
     // Deepwind Gorge (754), Ashran (1020/1021) and Wintergrasp (1017/1030)
     // registrations REMOVED (BG audit dead-code cleanup): none has a
     // battleground_template row on this core and none is in the bot queue

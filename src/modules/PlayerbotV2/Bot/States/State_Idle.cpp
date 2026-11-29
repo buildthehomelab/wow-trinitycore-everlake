@@ -7587,6 +7587,9 @@ bool BgCarrierHomeward(BotSnapshotView const& s, BotAI& ai,
         for (auto const& n : s.bg_node_states())
         {
             if (n.owner_team != my_team_id) continue;
+            // A base the team is still assaulting reads as its own (owner_team = the assaulting team) but scores no flag until it is
+            // captured (Darkspear Islands CheckFlagCapture, Eye of the Storm alike): the carrier would wait there up to a minute.
+            if (n.is_contested) continue;
             float dx = n.x - self_x;
             float dy = n.y - self_y;
             float dsq = dx * dx + dy * dy;
@@ -10905,6 +10908,9 @@ bool DungeonDispatch(BotSnapshotView const& s, BotAI& ai,
                         // "no walkable pull spot", the tank 42 y from the healer, the fight on the next packs' doorstep and the
                         // priest dry within 50 s).
                         PullSpotWalkClear(s.guid());
+                        // A pack in a hand-written pull-back spot's area (playerbot_v2_place_tactic) is pulled back to that spot instead
+                        // of this edge spot: the place a player takes it. (Packs within the pull range get it in idle:tank_pull_next.)
+                        DungeonAdvice::PullBackSpot const* spot = FindPullBackSpot(advice, pk->x, pk->y, pk->z);
                         if (five_man_pack_stop && pk_d > kTankPullRange && Services::Config().behavior_pull_back() &&
                             !ai.pull_back_active() && g.exists())
                         {
@@ -10913,12 +10919,17 @@ bool DungeonDispatch(BotSnapshotView const& s, BotAI& ai,
                             plan.target = pk->guid;
                             plan.tx = pk->x; plan.ty = pk->y; plan.tz = pk->z;
                             plan.rx = rpx; plan.ry = rpy; plan.rz = rpz;
+                            if (spot && TakePullBackSpotTry(s.raw().position.instance_id, pk->guid.GetCounter(), now_ms))
+                            {
+                                plan.rx = spot->rx; plan.ry = spot->ry; plan.rz = spot->rz;
+                                why = "a hand-written pull-back spot";
+                            }
                             plan.started_ms = now_ms ? now_ms : 1u;
                             ai.start_pull_back(plan);
                             ai.note_engage(pk->guid, now_ms);
                             TC_LOG_INFO("playerbot.v2",
                                 "[raid_pull] {} pulls entry {} ({}) back from {:.0f}y (aggro reach ~{:.0f}y): {}; return point ({:.1f},{:.1f},{:.1f})",
-                                s.name(), pk->entry, pk->guid.GetCounter(), pk_d, pk_reach, why, rpx, rpy, rpz);
+                                s.name(), pk->entry, pk->guid.GetCounter(), pk_d, pk_reach, why, plan.rx, plan.ry, plan.rz);
                             ai.set_last_rule_fired("idle:dungeon_tank_pull_back");
                             return true;
                         }
@@ -13589,6 +13600,26 @@ bool DungeonDispatch(BotSnapshotView const& s, BotAI& ai,
                             break;
                         }
                         const bool big_pack = pack_n >= 3 || (have_pcc && pack_n + pack_held >= 3);
+                        // A hand-written pull-back spot (playerbot_v2_place_tactic) takes any pack in its area back to its own
+                        // return point, whatever the pack's size.
+                        DungeonAdvice::PullBackSpot const* spot = FindPullBackSpot(advice, best->x, best->y, best->z);
+                        // Two tries per mob (TakePullBackSpotTry): one the opener never brought is then pulled the usual way.
+                        if (spot && TakePullBackSpotTry(s.raw().position.instance_id, best->guid.GetCounter(), now_ms))
+                        {
+                            BotAI::PullBackPlan plan;
+                            plan.map = s.map_id();
+                            plan.target = best->guid;
+                            plan.tx = best->x; plan.ty = best->y; plan.tz = best->z;
+                            plan.rx = spot->rx; plan.ry = spot->ry; plan.rz = spot->rz;
+                            plan.started_ms = now_ms ? now_ms : 1u;
+                            ai.start_pull_back(plan);
+                            ai.note_engage(best->guid, now_ms);
+                            TC_LOG_INFO("playerbot.v2",
+                                "[raid_pull] {} pulls entry {} ({}) back to the hand-written spot ({:.1f},{:.1f},{:.1f}): {} mobs in its pack, {:.0f}y away",
+                                s.name(), best->entry, best->guid.GetCounter(), spot->rx, spot->ry, spot->rz, pack_n, std::sqrt(bestSq));
+                            ai.set_last_rule_fired("idle:tank_pull_back_spot");
+                            return true;
+                        }
                         if (big_pack || boss_near_pull)
                         {
                             float tbx, tby, tbz;
@@ -23128,6 +23159,149 @@ void DispatchIdle(BotAI& ai,
     // `project_v2_idle_rules_refactor.md` and
     // `src/modules/PlayerbotV2/docs/REFACTOR_3_IDLE_RULES_HANDOVER.md`
     // for the priority table and per-pass changelog.
+}
+
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// "lead on" outdoors. The owner hands his companion tank the lead on a continent (BotCommandParser::ApplyLeadOrder): the tank pulls
+// the elite packs near him on its own, the way it pulls a dungeon's packs - a pack of three or more back to where the owner stands,
+// one or two from where it stands - and only when the group is ready. Nothing else of the dungeon autopilot runs (no route, no
+// advance, no regroup): the owner still walks the group from camp to camp. World bots never lead (they leave elites to the players,
+// Playerbot.World.ShareMobs), and without "lead on" the companion tank starts nothing outdoors, as before.
+namespace {
+constexpr float  kWorldLeadOwnerReach  = 30.0f;   // the owner stands this close to the tank
+constexpr float  kWorldLeadPullRange   = 30.0f;   // the pulled mob is this close to the tank
+constexpr float  kWorldLeadOwnerMobMax = 35.0f;   // ... and this close to the owner: inside the InGroup leash and the bots' join reach
+constexpr float  kWorldLeadPackLink    = 10.0f;   // idle mobs this close to one another come together (kEngagedPackRadius)
+constexpr uint32 kWorldLeadPackMax     = 6;       // a bigger chained camp is left to the owner's own pull
+constexpr uint32 kWorldLeadPullBackAt  = 3;       // a pack this size or bigger is pulled back
+constexpr uint32 kWorldLeadGapMs       = 3000;    // between one pull and the next, and after the last fight ended
+constexpr int32  kWorldLeadHealerManaPct = 50;    // outdoors a healer drinks at the open-world mark, so the dungeon's 90% would never come
+constexpr uint8  kWorldLeadLevelsOver  = 3;       // a mob this many levels over the tank is left to the owner
+constexpr uint32 kWorldLeadEngageMs    = 20000;   // the pull counts as the owner's Engage this long: follow and leash leave it alone
+// The last time each leading tank was in combat (bot worker; only the tank's own worker touches its entry).
+thread_local std::unordered_map<uint64, uint32> t_worldLeadFightMs;
+}
+
+bool WorldLeadPullGate(BotSnapshotView const& s, BotAI const& ai, uint32 now_ms)
+{
+    if (ai.tank_lead() != BotAI::TankLead::On || !s.is_companion_with_owner()) return false;
+    if (s.is_in_instance() || s.in_battleground() || (s.map_id() != 0 && s.map_id() != 1)) return false;
+    if (ai.effective_role(s) != Role::Tank) return false;
+    if (s.in_combat())
+    {
+        t_worldLeadFightMs[s.guid().GetCounter()] = now_ms ? now_ms : 1u;
+        return false;
+    }
+    if (auto it = t_worldLeadFightMs.find(s.guid().GetCounter()); it != t_worldLeadFightMs.end() && now_ms - it->second < kWorldLeadGapMs)
+        return false;   // loot and breathe between pulls
+    if (!s.is_alive() || s.is_casting() || s.is_mounted()) return false;
+    if (ai.owner_no_fight() || ai.owner_follow_order() || s.holding_position()) return false;
+    if (ai.pull_back_active() || ai.fallback_active() || ai.group_fight()) return false;
+    return true;
+}
+
+bool WorldLeadPull(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView const& g, BotIntentEmitter& emit, uint32 now_ms)
+{
+    auto const* mems = g.exists() ? g.members() : nullptr;
+    if (!mems) return false;
+    if (ai.last_engage_at_ms() && now_ms - ai.last_engage_at_ms() < kWorldLeadGapMs) return false;
+    float tx, ty, tz;
+    s.position(tx, ty, tz);
+    // The owner: alive, near, out of combat, on foot. One tank leads: the first living bot tank of the group by guid.
+    GroupMemberSummary const* owner = nullptr;
+    ObjectGuid first_tank;
+    for (auto const& m : *mems)
+    {
+        if (m.guid == s.controller_guid()) owner = &m;
+        if (!m.is_bot || !m.is_alive || !m.online || m.role != Role::Tank || m.map_id != s.map_id() || (!first_tank.IsEmpty() && first_tank < m.guid))
+            continue;
+        // Only a tank that was handed the lead counts: "lead on" reaches only the bots its sender commands (ApplyLeadOrder), so another
+        // player's bot tank in the group, never told, pulls nothing and does not hold this one back.
+        BotAI const* other = m.guid == s.guid() ? &ai : Services::Registry().ai(m.guid.GetCounter());
+        if (other && other->tank_lead() == BotAI::TankLead::On)
+            first_tank = m.guid;
+    }
+    if (!owner || !owner->online || !owner->is_alive || owner->in_combat || owner->is_mounted || owner->in_flight || owner->map_id != s.map_id())
+        return false;
+    if (!first_tank.IsEmpty() && first_tank != s.guid()) return false;
+    if (std::hypot(owner->x - tx, owner->y - ty) > kWorldLeadOwnerReach) return false;
+    // Ready: nobody dead or fighting, everyone at 70% health, the healers near with mana (the dungeon pull's marks).
+    for (auto const& m : *mems)
+    {
+        if (!m.online || m.map_id != s.map_id()) continue;
+        if (std::hypot(m.x - tx, m.y - ty) > 60.0f) continue;   // a member far off is not in this fight
+        if (!m.is_alive || m.in_combat) return false;
+        if (m.max_hp > 0 && int64(m.hp) * 100 < int64(m.max_hp) * 70) return false;
+        if (m.role == Role::Healer)
+        {
+            if (std::hypot(m.x - tx, m.y - ty) > 40.0f) return false;
+            if (m.max_mana > 0 && int64(m.mana) * 100 < int64(m.max_mana) * kWorldLeadHealerManaPct) return false;
+        }
+    }
+    // The pull: the nearest idle hostile mob in sight whose pack holds an elite, small enough to take.
+    auto const& enemies = s.raw().combat.nearby_enemies;
+    NearbyUnit const* best = nullptr;
+    float best_d = 1e9f;
+    uint32 best_pack = 0;
+    std::vector<uint8_t> in_pack(enemies.size());
+    for (size_t i = 0; i < enemies.size(); ++i)
+    {
+        NearbyUnit const& u = enemies[i];
+        if (!u.hostile || u.level > s.level() + kWorldLeadLevelsOver || !UnpulledPackMob(s, u, nullptr, /*need_los=*/true, &ai, now_ms)) continue;
+        float const d = std::hypot(u.x - tx, u.y - ty);
+        if (d > kWorldLeadPullRange || d >= best_d) continue;
+        if (std::hypot(u.x - owner->x, u.y - owner->y) > kWorldLeadOwnerMobMax) continue;
+        // Its pack: the idle hostile mobs chained to it within kWorldLeadPackLink.
+        std::fill(in_pack.begin(), in_pack.end(), 0);
+        in_pack[i] = 1;
+        uint32 grown_to = 1;
+        for (bool grown = true; grown && grown_to <= kWorldLeadPackMax;)
+        {
+            grown = false;
+            for (size_t j = 0; j < enemies.size(); ++j)
+            {
+                if (in_pack[j] || !enemies[j].hostile || !UnpulledPackMob(s, enemies[j], nullptr, false, nullptr, now_ms)) continue;
+                for (size_t k = 0; k < enemies.size(); ++k)
+                    if (in_pack[k])
+                    {
+                        float const dx = enemies[j].x - enemies[k].x, dy = enemies[j].y - enemies[k].y, dz = enemies[j].z - enemies[k].z;
+                        if (dx * dx + dy * dy + dz * dz <= kWorldLeadPackLink * kWorldLeadPackLink) { in_pack[j] = 1; grown = true; ++grown_to; break; }
+                    }
+            }
+        }
+        uint32 pack = 0;
+        bool elite = false;
+        for (size_t j = 0; j < enemies.size(); ++j)
+            if (in_pack[j]) { ++pack; elite = elite || enemies[j].is_elite_or_rare; }
+        if (!elite || pack > kWorldLeadPackMax) continue;
+        best = &u; best_d = d; best_pack = pack;
+    }
+    if (!best) return false;
+    if (best_pack >= kWorldLeadPullBackAt && Services::Config().behavior_pull_back())
+    {
+        BotAI::PullBackPlan plan;
+        plan.map = s.map_id();
+        plan.target = best->guid;
+        plan.tx = best->x; plan.ty = best->y; plan.tz = best->z;
+        plan.rx = owner->x; plan.ry = owner->y; plan.rz = owner->z;
+        plan.started_ms = now_ms ? now_ms : 1u;
+        plan.world_lead = true;
+        ai.start_pull_back(plan);
+        ai.note_engage(best->guid, now_ms);
+        TC_LOG_INFO("playerbot.v2", "[world_lead] {} pulls entry {} ({}) back to its owner: an elite pack of {}, {:.0f} y away",
+                    s.name(), best->entry, best->guid.GetCounter(), best_pack, best_d);
+        ai.set_last_rule_fired("idle:world_lead_pull_back");
+        return true;
+    }
+    if (!emit.start_attack(best->guid)) return false;
+    ai.note_engage(best->guid, now_ms);
+    // As the owner's own Pull does: the pull is an Engage order, so the follow recall and the leash do not take the tank back to him.
+    ai.enter_manual(BotAI::OwnerCommand::Engage, best->guid, now_ms, kWorldLeadEngageMs);
+    TC_LOG_INFO("playerbot.v2", "[world_lead] {} pulls entry {} ({}): an elite pack of {}, {:.0f} y away",
+                s.name(), best->entry, best->guid.GetCounter(), best_pack, best_d);
+    ai.set_last_rule_fired("idle:world_lead_pull");
+    return true;
 }
 
 } // namespace Playerbot::States

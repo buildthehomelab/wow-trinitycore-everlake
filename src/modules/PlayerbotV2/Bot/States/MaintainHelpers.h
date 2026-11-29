@@ -336,6 +336,9 @@ bool DungeonDispatch(BotSnapshotView const& s, BotAI& ai,
 bool BgDispatch(BotSnapshotView const& s, BotAI& ai,
                 GroupSnapshotView const& g,
                 BotIntentEmitter& emit);
+// "lead on" outdoors (State_Idle.cpp): an owner's companion tank on a continent pulls the elite packs near its owner on its own.
+bool WorldLeadPullGate(BotSnapshotView const& s, BotAI const& ai, uint32 now_ms);
+bool WorldLeadPull(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView const& g, BotIntentEmitter& emit, uint32 now_ms);
 bool AutoactDispatch(BotSnapshotView const& s, BotAI& ai,
                     GroupSnapshotView const& g,
                     BotIntentEmitter& emit);

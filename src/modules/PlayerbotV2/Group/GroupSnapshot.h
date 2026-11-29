@@ -96,6 +96,9 @@ struct GroupMemberSummary
     // (Player::IsResurrectRequested). The cast claim ends with the cast, so this keeps the corpse claimed until the offer is
     // taken (MC Garr 2026-10-10: Rebirth on a corpse whose offer was already up, 1057 mana for nothing).
     bool                   rez_pending      = false;
+    // A bot tank of the group runs an outdoor lead pull back (BotAI::PullBackPlan::world_lead) and is still on the opener or the way
+    // back: the other bots hold, as for a dungeon tank's pull back (PveOrder::tank_pulling_back, which the open world has no planner for).
+    bool                   world_lead_pulling_back = false;
     // The member's living pet (hunter, warlock, a druid's treants excluded: Player::GetPet only), so the healers can heal it
     // (Classic: pets were never heal targets and died to raid AoE). Empty guid / pet_alive false: no pet out.
     ObjectGuid             pet_guid;

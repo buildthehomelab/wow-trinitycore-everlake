@@ -6,12 +6,14 @@
 #include "BotChatModelClient.h"
 #include "BotConversation.h"
 #include "BotIntent.h"
+#include "BotPlaceNotes.h"
 #include "../Services.h"
 #include "../Threading/IntentQueue.h"
 #include "../Util/ConfigReader.h"
 
 #include "Log.h"
 #include "GameTime.h"
+#include "Map.h"
 #include "Player.h"
 #include "Util.h"
 
@@ -245,6 +247,11 @@ std::string BuildFacts(Player* bot, V2::ConversationContext const& ctx, BotChatM
     p += " playing World of Warcraft Classic (the original 2004 Azeroth, levels 1-60).";
     if (!ctx.zone.empty())
         p += " You are in " + ctx.zone + ".";
+    // Inside a dungeon or raid: what a player who has run it knows (Bot/BotPlaceNotes.h), so the bot can say what comes next.
+    if (Services::Config().chat_model().place_notes)
+        if (Map const* map = bot->GetMap(); map && map->Instanceable())
+            if (std::string const* note = BotPlaceNotes::For(map->GetId()))
+                p += " What you know about this place: " + *note;
     if (!ctx.activity.empty())
         p += " Right now you are " + ctx.activity + ".";
     if (!ctx.quest_title.empty())

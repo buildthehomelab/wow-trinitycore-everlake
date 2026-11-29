@@ -1057,6 +1057,9 @@ public:
         bool   spot_refused   = false;        // the pull spot on the line to the return point has no path: the straight line is used
         uint8  retakes        = 0;            // Hold: re-taunt / run-back attempts
         uint32 retake_ms      = 0;            // Hold: last attempt
+        // Started by the tank's own outdoor lead pull ("lead on" on a continent, States::WorldLeadPull), not by an order: the group
+        // snapshot carries it (GroupMemberSummary::world_lead_pulling_back) and the other bots hold until the mob is at the return point.
+        bool   world_lead     = false;
     };
     bool pull_back_active() const { return pull_back_active_.load(std::memory_order_relaxed); }
     PullBackPlan pull_back_plan() const

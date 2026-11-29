@@ -410,6 +410,7 @@ public:
         uint32      history_minutes   = 10;
         std::string language          = "auto";
         std::string extra_prompt;
+        bool        place_notes       = true;   // Playerbot.ChatModel.PlaceNotes (Bot/BotPlaceNotes.h)
     };
     ChatModelConfig const& chat_model() const { return chat_model_; }
     // Playerbot.Bridge.* (Bot/BotBridge.h): the optional file bridge to an outside program. Off by default.
