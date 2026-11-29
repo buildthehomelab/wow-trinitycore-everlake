@@ -4,6 +4,7 @@
 
 #include "Config.h"
 #include "DatabaseEnv.h"
+#include "DB2Stores.h"
 #include "ItemTemplate.h"
 #include "Log.h"
 #include "ObjectMgr.h"
@@ -115,14 +116,18 @@ uint64 PriceFor(uint32 item)
     return r ? r->price : 0;
 }
 
-uint64 VendorFloor(uint32 item)
+uint64 VendorFloor(uint32 item, uint32 house_id)
 {
     ItemTemplate const* tpl = sObjectMgr->GetItemTemplate(item);
     if (!tpl)
         return 0;
     uint64 const sell = tpl->GetSellPrice();
-    // The deposit (a share of the vendor price for the listing time) and the house's 5% cut: listing pays only above this.
-    return sell + sell / 4;
+    uint64 rate = 5;   // a faction house
+    if (house_id)
+        if (AuctionHouseEntry const* house = sAuctionHouseStore.LookupEntry(house_id))
+            rate = house->DepositRate;
+    uint64 const deposit = sell * rate * 12 / 100;   // 24 h = 12 periods of 2 h
+    return sell + sell / 20 + deposit / 2;
 }
 
 } // namespace Playerbot::AuctionTactics

@@ -15,8 +15,9 @@
 --            enabled  0 = leave the row out without deleting it
 --            comment  for people reading the table
 --
---          Without a row every listing already keeps above the item's vendor sell price plus about a quarter (the deposit and
---          the house's cut), and an item whose market is under that is left for the vendor.
+--          Without a row every listing already keeps above the item's vendor sell price plus the house's cut and half the 24 h
+--          deposit (1.35x the vendor price at a faction house, 2.55x at a goblin house), and an item whose market is under the
+--          bot's floor is not listed.
 --          No rows yet: add them for items the realm wants kept rare or priced by hand.
 -- Reverts: yes (DROP TABLE {SHARED}.playerbot_v2_auction_tactic).
 

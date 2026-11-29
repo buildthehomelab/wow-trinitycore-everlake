@@ -188,7 +188,8 @@ struct ApplyTalentBuildIntent { uint8 context; };
 // the leader of an arena_type-sized group. Defaulting it to 0 keeps the
 // existing two-field aggregate inits (`BgQueueIntent{guid, bml}`) valid.
 struct BgQueueIntent  { ObjectGuid battlemaster; uint16 bg_type_id; uint8 arena_type = 0; };
-struct BgLeaveIntent  {};
+// no_deserter: the server asked the bot to make room for a real player (BotQueueFiller::MakeRoomForRealPlayers): no Deserter.
+struct BgLeaveIntent  { bool no_deserter = false; };
 // Port into (or decline) a pending BG invite. Bot side surfaces the queue
 // type id via snapshot.bg_queues[i].bg_type_id; the API resolves the queue
 // slot and dispatches to the same logic as the player-side BattlefieldPort.

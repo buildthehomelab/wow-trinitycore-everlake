@@ -840,7 +840,7 @@ public:
     // any battleground queue (when waiting). Mirrors
     // HandleBattlefieldLeaveOpcode plus per-queue removal. Returns Locked
     // when the bot is mid-combat in a non-end-state BG.
-    Result bg_leave();
+    Result bg_leave(bool no_deserter = false);
 
     // ---- Auction House -----------------------------------------------
     // Post a single non-stackable item up for auction. The item must be

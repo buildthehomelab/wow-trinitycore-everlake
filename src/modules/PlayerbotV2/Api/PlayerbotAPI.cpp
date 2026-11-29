@@ -10334,13 +10334,13 @@ Result API::bg_port(uint16 bg_type_id, bool accept)
     return Result::Ok;
 }
 
-Result API::bg_leave()
+Result API::bg_leave(bool no_deserter)
 {
     if (!p_) return Result::Other;
     if (Battleground* bg = p_->GetBattleground())
     {
         if (p_->IsInCombat() && bg->GetStatus() != STATUS_WAIT_LEAVE) return Result::Locked;
-        p_->LeaveBattleground();
+        p_->LeaveBattleground(/*teleportToEntryPoint*/ true, /*withoutDeserterDebuff*/ no_deserter);
         // After leaving the active BG, also drop ALL other queue slots.
         // Without this the bot can still be invited into a phantom queue
         // it stacked up earlier (different bg_type_id), keeping it out

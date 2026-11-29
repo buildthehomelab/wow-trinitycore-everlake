@@ -1,4 +1,5 @@
 #include "BotQueueFiller.h"
+#include "QueueTactics.h"
 #include <set>
 #include "ClassicSpec.h"
 #include "BotAccountMgr.h"          // altbot (non-pool account) draft exemption
@@ -188,6 +189,14 @@ void BotQueueFiller::Fill(FillRequest const& req)
         needs.tanks   = req.needs_tank_override;
         needs.healers = req.needs_healer_override;
         needs.dps     = req.needs_dps_override;
+    }
+    // Queue tactics (Fleet/QueueTactics.h): a battleground fill gets its healer places per side, taken out of the damage count (the
+    // cap below keeps them). Not for a one-side top-up: a deficit of one or two goes to whoever is free.
+    if (req.kind == QueueKind::Bg && !override_mode && !req.single_faction)
+    {
+        uint32 const h = QueueTactics::BgHealers(req.instance_id);
+        needs.healers = std::min(h, needs.dps);
+        needs.dps -= needs.healers;
     }
     // Apply explicit cap (running-BG top-up). When max_total_bots is set,
     // we want EXACTLY that many bots queued total across roles. Trim the
@@ -456,6 +465,10 @@ void BotQueueFiller::Fill(FillRequest const& req)
                                               && !IsHealerSpec(cls, spec); break;
                 default: return false;
             }
+            // A battleground's healer places are for bots already healing: a damage-spec hybrid is not respecced for one (nothing
+            // switches it back after the match).
+            if (!spec_matches && is_bg)
+                return false;
             if (!spec_matches)
             {
                 // Need to respec. Class must have a target spec for this role.
@@ -514,7 +527,7 @@ void BotQueueFiller::Fill(FillRequest const& req)
     uint32 p2_already_role_spec = 0, p2_lockout = 0;
     uint32 p2_no_target_class = 0, p2_activate_failed = 0;
     uint32 p2_tank_converted = 0, p2_healer_converted = 0;
-    if (queued_t < needs.tanks || queued_h < needs.healers)
+    if (!is_bg && (queued_t < needs.tanks || queued_h < needs.healers))   // no respecs for a battleground (see try_queue_role)
     {
         for (auto id : ids)
         {
@@ -937,9 +950,13 @@ void BotQueueFiller::Fill(FillRequest const& req)
     // wouldn't complete setup before the BG's 90s invite window).
     if (!req.online_only)
     {
+        // A battleground's healer places (queue tactics) are for the online healers only: new bots come as damage dealers, as
+        // JIT healer creation can stall a side (see NeedsFor), so the healer shortfall goes to the damage count.
+        uint32 const heal_short = queued_h < needs.healers ? needs.healers - queued_h : 0;
+        uint32 const dps_short  = (queued_d < needs.dps ? needs.dps - queued_d : 0) + (is_bg ? heal_short : 0);
         if (queued_t < needs.tanks)   spawn_jit(Role::Tank,   needs.tanks - queued_t,   "TANK");
-        if (queued_h < needs.healers) spawn_jit(Role::Healer, needs.healers - queued_h, "HEAL");
-        if (queued_d < needs.dps)     spawn_jit(Role::Dps,    needs.dps - queued_d,     "DPS");
+        if (heal_short && !is_bg)     spawn_jit(Role::Healer, heal_short,               "HEAL");
+        if (dps_short)                spawn_jit(Role::Dps,    dps_short,                "DPS");
     }
 
     if (mix.Total())
@@ -972,7 +989,7 @@ namespace {
 
 // Same evergreen set SeedBgMatches rotates (validated templates with live GOs / scripts).
 // Forever runs the 1.12 battlegrounds: WSG 2 (map 489), AB 3 (529), AV 1 (30).
-constexpr uint16 kDefaultAmbientBgTypes[] = { 2, 3, 1 };
+constexpr uint16 kDefaultAmbientBgTypes[] = { 2, 3, 1, 1157 };   // + Darkspear Islands (Forever, map 2997)
 
 struct AmbientBgState
 {
@@ -1035,6 +1052,7 @@ void BotQueueFiller::AutoJoinTick(uint32 now_ms)
     {
         BattlegroundTemplate const* tmpl = sBattlegroundMgr->GetBattlegroundTemplateByTypeId(BattlegroundTypeId(t));
         if (!tmpl || tmpl->IsArena() || tmpl->MapIDs.empty()) continue;
+        if (!QueueTactics::BgJoins(t)) continue;   // queue tactics: weight 0, bots leave it to players
         if (DisableMgr::IsDisabledFor(DISABLE_TYPE_BATTLEGROUND, t, nullptr)) continue;
         types.push_back({ t, tmpl, {0, 0} });
     }
@@ -1400,7 +1418,8 @@ void BotQueueFiller::MakeRoomForRealPlayers(uint32 now_ms)
             BotId const vid = BotId(victim->GetGUID().GetCounter());
             Intent leave{};
             leave.bot_id = vid;
-            leave.body   = QueueIntent{BgLeaveIntent{}};
+            // Leaving for a real player is the server's ask, not a desertion: no Deserter debuff, so the bot can queue again.
+            leave.body   = QueueIntent{BgLeaveIntent{ /*no_deserter*/ true }};
             Services::Intents(vid).push(std::move(leave));
             g_room_victims[victim->GetGUID().GetCounter()] = now_ms;
             ++asked;

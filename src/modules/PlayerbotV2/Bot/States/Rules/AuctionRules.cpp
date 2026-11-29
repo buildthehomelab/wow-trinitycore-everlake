@@ -212,14 +212,16 @@ bool PostSurplusFire(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView cons
         // commodity model), so we compare and undercut on a per-unit basis.
         // The floor (Bot/Auction/AuctionTactics.h): the quality band, never under what a vendor pays plus the deposit and cut, and
         // a row's own floor. A market already under the vendor's price is not worth a listing: the vendor rule sells it instead.
-        uint64 const tg_floor = std::max({ TradeGoodUnitFloor(it.quality), AuctionTactics::VendorFloor(it.entry),
+        uint64 const tg_floor = std::max({ TradeGoodUnitFloor(it.quality), AuctionTactics::VendorFloor(it.entry, s.raw().auction.at_house_id),
                                            AuctionTactics::FloorFor(it.entry) });
         uint64 unit_price = std::max(tg_floor, AuctionTactics::PriceFor(it.entry));
+        // A market under the bot's own floor: a listing above it would be undercut at once and cancelled (idle:ah_cancel_undercut),
+        // a deposit lost each time: not listed.
         bool under_vendor = false;
         for (auto const& comp : s.raw().auction.ah_competing_buyout)
             if (comp.item_entry == it.entry)
             {
-                under_vendor = comp.lowest_buyout > 0 && comp.lowest_buyout < AuctionTactics::VendorFloor(it.entry);
+                under_vendor = comp.lowest_buyout > 0 && comp.lowest_buyout < tg_floor;
                 break;
             }
         if (under_vendor)
@@ -298,16 +300,17 @@ bool PostSurplusFire(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView cons
 
         // Hard floor for gear = 50% of the (ilvl-scaled) band, never under the vendor's price plus deposit and cut, and a row's
         // own floor. Both the competitive undercut and the dynamic relist discount clamp here.
-        const uint64 gear_floor = std::max({ (buyout * 50) / 100, AuctionTactics::VendorFloor(it.entry),
+        const uint64 gear_floor = std::max({ (buyout * 50) / 100, AuctionTactics::VendorFloor(it.entry, s.raw().auction.at_house_id),
                                              AuctionTactics::FloorFor(it.entry) });
         if (buyout < gear_floor)
             buyout = gear_floor;
         // A market already under the vendor's price: the vendor rule sells it instead.
+        // A market under the floor: not listed (see the trade-goods pass).
         bool gear_under_vendor = false;
         for (auto const& comp : s.raw().auction.ah_competing_buyout)
             if (comp.item_entry == it.entry)
             {
-                gear_under_vendor = comp.lowest_buyout > 0 && comp.lowest_buyout < AuctionTactics::VendorFloor(it.entry);
+                gear_under_vendor = comp.lowest_buyout > 0 && comp.lowest_buyout < gear_floor;
                 break;
             }
         if (gear_under_vendor)
@@ -334,7 +337,8 @@ bool PostSurplusFire(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView cons
         RecordPriorListingOutcome(s, ai, it.entry);
         buyout = ApplyDynamicSellPrice(ai, it.entry, buyout, gear_floor, econ_gear);
 
-        const uint64 min_bid = (buyout * 80) / 100;
+        // A winning bid never nets less than a vendor pays.
+        const uint64 min_bid = std::max((buyout * 80) / 100, AuctionTactics::VendorFloor(it.entry, s.raw().auction.at_house_id));
         emit.emit(AuctionIntent{AuctionSellItemIntent{
             npc->guid, it.guid, min_bid, buyout, /*run_time_minutes=*/24 * 60}});
         ai.note_action_retry(BotAI::ActionKind::AhPostItem, ah_key, now_ms);

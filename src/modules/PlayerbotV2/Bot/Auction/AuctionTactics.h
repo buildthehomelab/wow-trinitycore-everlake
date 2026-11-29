@@ -6,8 +6,8 @@
 //   floor       the lowest per-unit price (copper) a bot lists it at, whatever the market
 //   price       the per-unit price (copper) a bot asks when no one else lists it (the market's own price wins when there is one)
 //
-// Without a row, the floor is the item's vendor sell price plus the deposit and the house's cut (VendorFloor): a listing that sells
-// for less than a vendor pays is a loss, so when the cheapest listing is already under it the bot leaves the item for the vendor.
+// Without a row, the floor is the item's vendor sell price plus the house's cut and the deposit risk (VendorFloor): a listing that
+// nets less than a vendor pays is a loss, so when the cheapest listing is already under the bot's floor it does not list.
 // The lookups are thread-safe (the auction rules run on the bot workers).
 
 #pragma once
@@ -24,7 +24,9 @@ bool NeverSell(uint32 item);
 uint64 FloorFor(uint32 item);
 uint64 PriceFor(uint32 item);
 
-// Per unit: the vendor sell price with the deposit and cut on top (about a quarter), 0 for an item a vendor does not buy.
-uint64 VendorFloor(uint32 item);
+// Per unit, at auction house `house_id` (AuctionHouse.db2; 0 = a faction house): the vendor sell price, the house's 5% cut, and half
+// the 24 h deposit (DepositRate % of the vendor price every 2 h, kept by the house when the listing does not sell: about one in two
+// does). A faction house (rate 5): 1.35x the vendor price; a goblin house (rate 25): 2.55x. 0 for an item a vendor does not buy.
+uint64 VendorFloor(uint32 item, uint32 house_id = 0);
 
 } // namespace Playerbot::AuctionTactics

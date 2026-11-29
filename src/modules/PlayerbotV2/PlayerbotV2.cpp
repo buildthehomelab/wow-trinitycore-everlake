@@ -69,6 +69,7 @@
 #include "Bot/Quest/QuestTactics.h"
 #include "Bot/Profession/ProfessionTactics.h"
 #include "Bot/Auction/AuctionTactics.h"
+#include "Fleet/QueueTactics.h"
 #include "Api/BotLanguage.h"
 #include "Chat.h"
 #include "Bot/BotIntent.h"
@@ -936,6 +937,8 @@ void Module::Init()
     ProfessionTactics::Load();
     // Auction house overrides per item (shared DB, migration 0070). Thread-safe lookups.
     AuctionTactics::Load();
+    // Battleground / arena / dungeon finder queue mix (shared DB, migration 0071). Thread-safe lookups.
+    V2::Fleet::QueueTactics::Load();
     // Which language each player reads the bots' replies in (Api/BotLanguage.h).
     BotLanguage::Load();
 
