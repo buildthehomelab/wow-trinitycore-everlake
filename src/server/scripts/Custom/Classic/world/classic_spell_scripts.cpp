@@ -3360,6 +3360,26 @@ class classic_spell_item_versus_bonus : public SpellScript
     }
 };
 
+// 1321560 - Siphon the Grave (4-piece bonus of item set 2133): "When your Mana falls below 15%, restore 200 Mana over 10 sec. May only
+// occur once every 5 min." The data gives it a cast-successful proc with a 5 minute proc cooldown, and the 15% is only the effect's
+// value: with no check the bonus fired on the first spell cast at any mana (Discord, Vondragon, 2026-11-23: it came up on Lightning
+// Shield and Flametongue Weapon at full mana, and then sat on its 5 minute cooldown when the mana really ran low).
+class classic_spell_item_siphon_the_grave : public AuraScript
+{
+    bool CheckProc(AuraEffect const* aurEff, ProcEventInfo& /*eventInfo*/)
+    {
+        Unit const* wearer = GetTarget();
+        if (wearer->GetMaxPower(POWER_MANA) <= 0)
+            return false;
+        return wearer->GetPowerPct(POWER_MANA) < float(aurEff->GetAmount());
+    }
+
+    void Register() override
+    {
+        DoCheckEffectProc += AuraCheckEffectProcFn(classic_spell_item_siphon_the_grave::CheckProc, EFFECT_0, SPELL_AURA_PROC_TRIGGER_SPELL);
+    }
+};
+
 // 1306410 - Restore Mathystral Amulet (Mathystral Amulet Fragment 279276): "Combine 20 Mathystral Amulet Fragments into a restored
 // Mathystral Amulet." The client spell is a bare dummy with no reagent, so using a fragment did nothing and the amulet 279277, which
 // summons Baron Marinous at the Fathom Stone, could not be made. The cast needs 20 fragments and room for the amulet, then trades them
@@ -3731,6 +3751,7 @@ void AddSC_classic_spell_scripts()
     RegisterSpellScript(classic_spell_proc_chance_from_effect_dummy);
     RegisterSpellScript(classic_spell_quest_testing_the_wells);
     RegisterSpellScript(classic_spell_item_feralheart_4p);
+    RegisterSpellScript(classic_spell_item_siphon_the_grave);
     RegisterSpellScript(classic_spell_item_restore_mathystral_amulet);
     RegisterSpellScript(classic_spell_item_ashen_warlock_bones);
     RegisterSpellScript(classic_spell_item_shrink_ray);

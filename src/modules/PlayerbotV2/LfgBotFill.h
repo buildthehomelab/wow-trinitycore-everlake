@@ -37,7 +37,7 @@ bool LfgBotGroupCanTake(Player* member, Player* applicant);
 // A member (the leader) of a listed bot group that `applicant` (a player without a group) could join, for the dungeon on `map`
 // (0 = any) and about his level; nullptr when none. A channel LFG line is answered from it (Bot/ChannelChat.cpp).
 Player* LfgBotGroupMemberFor(Player* applicant, uint32 map);
-// Creates one companion for the owner (shared with `.bot add`). In hired mode it is a finder loan bot (HireMgr::SetLoaned).
+// Creates one companion for the owner (shared with `.bot add`). In hired mode it is a finder loan bot (HireHooks::SetLoaned).
 // `minLevel` > the owner's level levels it to that instead (a finder tank at the top of the dungeon); 0 = the owner's level.
 bool AddCompanionForOwner(Player* owner, uint8 cls, Playerbot::Role role, std::string& msg, uint8 minLevel = 0);
 // The level a tank bot brought for the owner joins at (Playerbot.Lfg.TankAtDungeonTop): the top of the level range of the dungeon

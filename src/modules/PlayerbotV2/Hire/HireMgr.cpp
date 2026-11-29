@@ -12,13 +12,13 @@
 #include "GridNotifiersImpl.h"
 #include "Timer.h"
 #include "Group.h"
-#include "InstanceGroupCap.h"
+#include "../Fleet/InstanceGroupCap.h"
 #include "Log.h"
 #include "ObjectAccessor.h"
 #include "Player.h"
 #include "../Services.h"
 #include "WorldSession.h"
-#include "OwnerRegistry.h"
+#include "../Fleet/OwnerRegistry.h"
 #include <algorithm>
 #include <cctype>
 #include <cmath>

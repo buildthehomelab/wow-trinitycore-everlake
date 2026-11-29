@@ -1891,6 +1891,37 @@ class classic_spell_pal_oath_of_light_heal : public SpellScript
 };
 
 
+// 2812, 10318 - Holy Wrath: "Sends bolts of holy power in all directions, causing $s1 Holy damage to all Undead and Demon targets within
+// $a1 yds and stunning them for $429147d." 429145, 429146 (the all-targets version): "... and Stunning Demon and Undead targets for
+// $429147d." Both have only the damage effect; the stun 429147 (SPELL_AURA_MOD_STUN) is the server's to apply.
+class classic_spell_pal_holy_wrath_stun : public SpellScript
+{
+    static constexpr uint32 SPELL_PAL_HOLY_WRATH_STUN = 429147;
+
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_PAL_HOLY_WRATH_STUN });
+    }
+
+    void HandleAfterHit()
+    {
+        Unit* target = GetHitUnit();
+        if (!target || !target->IsAlive())
+            return;
+
+        uint32 const creatureType = target->GetCreatureType();
+        if (creatureType != CREATURE_TYPE_UNDEAD && creatureType != CREATURE_TYPE_DEMON)
+            return;
+
+        GetCaster()->CastSpell(target, SPELL_PAL_HOLY_WRATH_STUN, CastSpellExtraArgs(TRIGGERED_FULL_MASK).SetTriggeringSpell(GetSpell()));
+    }
+
+    void Register() override
+    {
+        AfterHit += SpellHitFn(classic_spell_pal_holy_wrath_stun::HandleAfterHit);
+    }
+};
+
 void AddSC_classic_spells_priest();
 
 void AddSC_classic_talents_priest_paladin()
@@ -1898,6 +1929,7 @@ void AddSC_classic_talents_priest_paladin()
     RegisterSpellScript(classic_spell_pal_vindication);
     RegisterSpellScript(classic_spell_pal_oath_of_light_heal);
     AddSC_classic_spells_priest();
+    RegisterSpellScript(classic_spell_pal_holy_wrath_stun);
     RegisterSpellScript(classic_spell_pri_inner_focus);
     RegisterSpellScript(classic_spell_pri_holy_binding);
     // Priest

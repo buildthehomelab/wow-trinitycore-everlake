@@ -20,7 +20,11 @@
 // 3323 Blackmaw Behemoth, 3336 Unbound Spirit. The creatures, their spawns and loot are in the world data
 // (wow-everlake-world-data 2026_11_18_960-962).
 //
-// No sniff of this dungeon exists. Every spell below is one the client ships, cast with the client's own values (the
+// Live timings (Karrz1/ForeverCore 0.1.40, from Karrz's live capture of 27 November 2026, one kill each): Withermaw, Bonesnout,
+// Impaan, Bloodmane, Clawbert with the Behemoth, and Varrox take live's first casts and repeats where the capture shows them, and
+// the yells it carries. What a single kill cannot show (later repeats, the Flesh Maggots, the Unbound Spirit) stays INFERRED.
+//
+// Before that capture no sniff of this dungeon existed. Every spell below is one the client ships, cast with the client's own values (the
 // damage ones are a share of the target's health, effect 165); which boss uses which comes from Wowhead's Forever
 // pages (each creature's Abilities tab) and what each fight does from the public dungeon guides (Warcraft Tavern, WoW
 // Handbook, Zockify). Timers and thresholds are INFERRED, so a sniff of the fights should replace them.
@@ -112,7 +116,11 @@ enum ClassicBlackmawHoldSpells : uint32
     SPELL_BMH_SHADOW_BOLT_VOLLEY = 9081,
     SPELL_BMH_FEAR = 1247087,
     SPELL_BMH_CRIMSON_WREST = 1246456,      // fear + slow on the one seized
-    SPELL_BMH_NIGHTMARE_DETONATION = 1246364
+    SPELL_BMH_NIGHTMARE_DETONATION = 1246364,
+    SPELL_BMH_VICIOUS_MAUL = 1245164,       // the Behemoth: 30% of the target's health and a bleed (live capture)
+    SPELL_BMH_BEST_SERVED_COLD = 1245095,   // 8 s cast: the Behemoth eats Clawbert and heals himself to full
+    SPELL_BMH_IMPS = 1243312,               // Impaan, 4 s cast: three Imps (1243318, summon 247432)
+    SPELL_BMH_FERAL_SPIRIT_SUMMON = 1245338 // Bloodmane, 3 s cast: two Feral Spirits (1245340, summon 248216)
 };
 
 // Impaan's nineteen Shadowbolts: one at random each time
@@ -237,9 +245,10 @@ struct classic_boss_bmh_withermaw : public ScriptedAI
 
     void JustEngagedWith(Unit* /*who*/) override
     {
-        _events.ScheduleEvent(EV_MAUL, 5s);              // INFERRED timers
-        _events.ScheduleEvent(EV_MAGGOTS, 8s);
-        _events.ScheduleEvent(EV_ROAR, 18s);
+        // live (one kill): Maul at 3.4, 15.6, 24.1, 30.2, 41.2 s; Intimidating Roar at 9.5 and 32.6 s
+        _events.ScheduleEvent(EV_MAUL, 3s);
+        _events.ScheduleEvent(EV_MAGGOTS, 8s);           // INFERRED
+        _events.ScheduleEvent(EV_ROAR, 9s);
     }
 
     void JustSummoned(Creature* summon) override
@@ -262,8 +271,8 @@ struct classic_boss_bmh_withermaw : public ScriptedAI
         {
             switch (ev)
             {
-                case EV_MAUL: DoCastVictim(SPELL_BMH_MAUL); _events.Repeat(8s, 11s); break;
-                case EV_ROAR: DoCastSelf(SPELL_BMH_INTIMIDATING_ROAR); _events.Repeat(22s, 28s); break;
+                case EV_MAUL: DoCastVictim(SPELL_BMH_MAUL); _events.Repeat(6s, 12s); break;
+                case EV_ROAR: DoCastSelf(SPELL_BMH_INTIMIDATING_ROAR); _events.Repeat(23s); break;
                 case EV_MAGGOTS:
                     for (uint8 i = 0; i < 2; ++i)
                         me->SummonCreature(NPC_BMH_FLESH_MAGGOT, me->GetRandomNearPosition(6.0f), TEMPSUMMON_CORPSE_TIMED_DESPAWN, 10s);
@@ -299,8 +308,9 @@ struct classic_boss_bmh_bonesnout : public ScriptedAI
     {
         BmhCallNear(me, NPC_BMH_RITUALIST, RitualistRange, who);
         _events.ScheduleEvent(EV_BULWARK, 1s);
-        _events.ScheduleEvent(EV_TRAMPLE, 7s);           // INFERRED timers
-        _events.ScheduleEvent(EV_STOMP, 14s);
+        // live (one kill): Trample at 7.1, 15.6, 25.3, 33.8, 41.0 s; Stomp (2.8 s cast) at 11.9 and 27.7 s
+        _events.ScheduleEvent(EV_TRAMPLE, 7s);
+        _events.ScheduleEvent(EV_STOMP, 12s);
     }
 
     void DamageTaken(Unit* /*attacker*/, uint32& damage, DamageEffectType /*type*/, SpellInfo const* /*spellInfo*/) override
@@ -334,8 +344,8 @@ struct classic_boss_bmh_bonesnout : public ScriptedAI
                     UpdateBulwark();
                     _events.Repeat(1s);
                     break;
-                case EV_TRAMPLE: DoCastSelf(SPELL_BMH_TRAMPLE); _events.Repeat(9s, 12s); break;
-                case EV_STOMP: DoCastSelf(SPELL_BMH_STOMP); _events.Repeat(16s, 20s); break;
+                case EV_TRAMPLE: DoCastSelf(SPELL_BMH_TRAMPLE); _events.Repeat(7s, 10s); break;
+                case EV_STOMP: DoCastSelf(SPELL_BMH_STOMP); _events.Repeat(16s); break;
                 default: break;
             }
         }
@@ -361,8 +371,17 @@ struct classic_boss_bmh_impaan : public ScriptedAI
 
     void JustEngagedWith(Unit* /*who*/) override
     {
-        _events.ScheduleEvent(EV_BOLT, 3s);              // INFERRED timers
-        _events.ScheduleEvent(EV_IMPS, 15s);
+        // live (a wipe and a kill): a pull yell, Shadowbolts (3 s casts) about every 11 s from about 10 s, and once a fight at
+        // about 23 s the 4 s cast "Imps!!" (its own summon spell brings three Imps), with the yell as it ends
+        me->Yell(urand(0, 1) ? "Impolite imposers!" : "Impatient imposters!", LANG_UNIVERSAL);
+        _events.ScheduleEvent(EV_BOLT, 10s);
+        _events.ScheduleEvent(EV_IMPS, 23s);
+    }
+
+    void OnSpellCast(SpellInfo const* spell) override
+    {
+        if (spell->Id == SPELL_BMH_IMPS)
+            me->Yell("Imps!!", LANG_UNIVERSAL);
     }
 
     void JustSummoned(Creature* summon) override
@@ -388,13 +407,10 @@ struct classic_boss_bmh_impaan : public ScriptedAI
                 case EV_BOLT:
                     if (Unit* target = SelectTarget(SelectTargetMethod::Random, 0, 40.0f, true))
                         DoCast(target, BmhImpaanBolts[urand(0, uint32(BmhImpaanBolts.size() - 1))]);
-                    _events.Repeat(4s, 6s);
+                    _events.Repeat(10s, 12s);
                     break;
                 case EV_IMPS:
-                    me->Yell("Imps!!", LANG_UNIVERSAL);
-                    for (uint8 i = 0; i < 3; ++i)
-                        me->SummonCreature(NPC_BMH_IMP, me->GetRandomNearPosition(8.0f), TEMPSUMMON_CORPSE_TIMED_DESPAWN, 10s);
-                    _events.Repeat(25s, 30s);
+                    DoCastSelf(SPELL_BMH_IMPS);
                     break;
                 default: break;
             }
@@ -423,9 +439,12 @@ struct classic_boss_bmh_bloodmane : public ScriptedAI
     void JustEngagedWith(Unit* who) override
     {
         BmhCallNear(me, NPC_BMH_DEVOTEE, 30.0f, who);
-        _events.ScheduleEvent(EV_SPIRITS, 4s);           // INFERRED timers
-        _events.ScheduleEvent(EV_CHAIN, 8s);
-        _events.ScheduleEvent(EV_PURGE, 15s);
+        // live (one 26 s kill): the yell and Feral Spirit (3 s cast, its own summon spell) at the pull, Chain Lightning at 10.9 s,
+        // Purge at 15.8 s. The repeats are INFERRED.
+        me->Yell("By fang and claw!", LANG_UNIVERSAL);
+        _events.ScheduleEvent(EV_SPIRITS, 0s);
+        _events.ScheduleEvent(EV_CHAIN, 11s);
+        _events.ScheduleEvent(EV_PURGE, 16s);
     }
 
     void JustSummoned(Creature* summon) override
@@ -459,9 +478,8 @@ struct classic_boss_bmh_bloodmane : public ScriptedAI
                     _events.Repeat(14s, 18s);
                     break;
                 case EV_SPIRITS:
-                    for (uint8 i = 0; i < 2; ++i)
-                        me->SummonCreature(NPC_BMH_FERAL_SPIRIT, me->GetRandomNearPosition(5.0f), TEMPSUMMON_CORPSE_TIMED_DESPAWN, 10s);
-                    _events.Repeat(30s, 35s);
+                    DoCastSelf(SPELL_BMH_FERAL_SPIRIT_SUMMON);
+                    _events.Repeat(35s, 40s);
                     break;
                 default: break;
             }
@@ -609,22 +627,57 @@ struct classic_npc_bmh_bramblesnap : public ScriptedAI
     }
 };
 
-// Clawbert (beside the Behemoth): Lightning Bolt, and Restore on the Behemoth (back to full health) unless stopped.
+// Clawbert, the Behemoth's keeper. As Karrz's live capture of 27 Nov (one kill, encounter 3323) has it: Lightning Bolt about every
+// 11 s from 6 s, Restore on the Behemoth on a timer (13 s, then about every 11 s; it heals him to full whatever his health), and he
+// cannot die: at 1 health the Behemoth eats him (Best Served Cold) and he goes. All six lines are his (creature_text 247996).
+enum BmhClawbertTalk : uint8
+{
+    TALK_CLAWBERT_PULL = 0,      // "Kill the intruders, you half-wit!"
+    TALK_CLAWBERT_RESTORE = 1,   // "What would you do without me?"
+    TALK_CLAWBERT_ROAR = 2,      // "I'm not a club, you imbecile!" (live: at the second Bestial Roar)
+    TALK_CLAWBERT_WHIRL = 3,     // "Aaaaaaaaaaaaaargh!!!" (at a Whirlwind with him low)
+    TALK_CLAWBERT_EATEN = 4,     // "Wait, no! Stop!"
+    TALK_CLAWBERT_EATEN_2 = 5    // "Noooooooooooooooo!"
+};
+
+enum BmhBehemothAction : int32
+{
+    ACTION_BMH_CLAWBERT_SPENT = 1   // Clawbert is down to 1 health: the Behemoth eats him
+};
+
 struct classic_npc_bmh_clawbert : public ScriptedAI
 {
     classic_npc_bmh_clawbert(Creature* creature) : ScriptedAI(creature) { }
 
     enum : uint32 { EV_BOLT = 1, EV_RESTORE };
 
-    void Reset() override { _events.Reset(); }
+    void Reset() override
+    {
+        _events.Reset();
+        _spent = false;
+    }
 
     void JustEngagedWith(Unit* who) override
     {
-        if (Creature* behemoth = me->FindNearestCreature(NPC_BMH_BEHEMOTH, 40.0f))
-            if (!behemoth->IsEngaged())
-                behemoth->AI()->AttackStart(who);
-        _events.ScheduleEvent(EV_BOLT, 2s);              // INFERRED timers
-        _events.ScheduleEvent(EV_RESTORE, 20s);
+        BmhCallNear(me, NPC_BMH_BEHEMOTH, 40.0f, who);
+        Talk(TALK_CLAWBERT_PULL);
+        _events.ScheduleEvent(EV_BOLT, 6s);              // live: 6.2, 16.6, 30.0, 40.8 s
+        _events.ScheduleEvent(EV_RESTORE, 13s);          // live: 13.4 and 24.3 s
+    }
+
+    // He is not killed: the Behemoth eats him once he is spent (live: his health stopped at 1, then he was removed).
+    void DamageTaken(Unit* /*attacker*/, uint32& damage, DamageEffectType /*type*/, SpellInfo const* /*spellInfo*/) override
+    {
+        if (damage < me->GetHealth())
+            return;
+        damage = me->GetHealth() > 1 ? me->GetHealth() - 1 : 0;
+        if (_spent)
+            return;
+        _spent = true;
+        _events.Reset();
+        me->InterruptNonMeleeSpells(false);
+        if (Creature* behemoth = me->FindNearestCreature(NPC_BMH_BEHEMOTH, 60.0f); behemoth && behemoth->IsAlive() && behemoth->IsAIEnabled())
+            behemoth->AI()->DoAction(ACTION_BMH_CLAWBERT_SPENT);
     }
 
     void UpdateAI(uint32 diff) override
@@ -642,13 +695,16 @@ struct classic_npc_bmh_clawbert : public ScriptedAI
                 case EV_BOLT:
                     if (Unit* target = SelectTarget(SelectTargetMethod::Random, 0, 40.0f, true))
                         DoCast(target, SPELL_BMH_CLAWBERT_BOLT);
-                    _events.Repeat(4s, 6s);
+                    _events.Repeat(10s, 13s);
                     break;
                 case EV_RESTORE:
-                    if (Creature* behemoth = me->FindNearestCreature(NPC_BMH_BEHEMOTH, 40.0f))
-                        if (behemoth->IsAlive() && behemoth->HealthBelowPct(80))
-                            DoCast(behemoth, SPELL_BMH_RESTORE);
-                    _events.Repeat(25s, 30s);
+                    // on the timer, not held for a share of his health: live started it with the Behemoth at 68% and 77%
+                    if (Creature* behemoth = me->FindNearestCreature(NPC_BMH_BEHEMOTH, 40.0f); behemoth && behemoth->IsAlive())
+                    {
+                        Talk(TALK_CLAWBERT_RESTORE);
+                        DoCast(behemoth, SPELL_BMH_RESTORE);
+                    }
+                    _events.Repeat(10s, 12s);
                     break;
                 default: break;
             }
@@ -657,39 +713,59 @@ struct classic_npc_bmh_clawbert : public ScriptedAI
 
 private:
     EventMap _events;
+    bool _spent = false;
 };
 
-// Blackmaw Behemoth (the room past the ramp): Bestial Roar and Whirlwind; at a quarter of its health it eats Clawbert
-// (if he is still alive) and from then on Thunder Roar.
+// Blackmaw Behemoth (the room past the ramp), as the live capture has it: Bestial Roar about every 17 s from 11 s and Whirlwind
+// about every 28-30 s from 20 s; Vicious Maul on his target every 11-16 s from 14 s, the whole fight. When Clawbert is spent the
+// Behemoth casts Best Served Cold (8 s; the spell heals him to full at the end), Clawbert yells and goes, and from then on the
+// Behemoth uses Thunder Roar (about every 17-19 s) in place of Bestial Roar. INFERRED: the repeats come from one kill.
 struct classic_boss_bmh_behemoth : public ScriptedAI
 {
     classic_boss_bmh_behemoth(Creature* creature) : ScriptedAI(creature) { }
 
-    enum : uint32 { EV_ROAR = 1, EV_WHIRL, EV_THUNDER };
+    enum : uint32 { EV_ROAR = 1, EV_WHIRL, EV_MAUL, EV_THUNDER, EV_EATEN_2, EV_CLAWBERT_GONE };
 
     void Reset() override
     {
         _events.Reset();
         _ate = false;
+        _roars = 0;
+        _clawbert.Clear();
+        // a group that wipes after the eat finds Clawbert back with him, as at the first pull
+        if (_clawbertSpawnId)
+        {
+            me->GetMap()->Respawn(SPAWN_TYPE_CREATURE, _clawbertSpawnId);
+            _clawbertSpawnId = 0;
+        }
     }
 
     void JustEngagedWith(Unit* who) override
     {
         BmhCallNear(me, NPC_BMH_CLAWBERT, 40.0f, who);
-        _events.ScheduleEvent(EV_ROAR, 10s);             // INFERRED timers
-        _events.ScheduleEvent(EV_WHIRL, 16s);
+        _events.ScheduleEvent(EV_ROAR, 11s);             // live: 11.0, 27.9, 44.9 s
+        _events.ScheduleEvent(EV_WHIRL, 20s);            // live: 20.3, 48.1, 78.4 s
+        _events.ScheduleEvent(EV_MAUL, 14s);             // live: 14.6, 30.0, 40.8, 61.8, 76.0, 91.7 s
     }
 
-    void DamageTaken(Unit* /*attacker*/, uint32& damage, DamageEffectType /*type*/, SpellInfo const* /*spellInfo*/) override
+    void DoAction(int32 action) override
     {
-        if (_ate || !me->HealthBelowPctDamaged(25, damage))
+        if (action != ACTION_BMH_CLAWBERT_SPENT || _ate)
+            return;
+        Creature* clawbert = me->FindNearestCreature(NPC_BMH_CLAWBERT, 60.0f);
+        if (!clawbert)
             return;
         _ate = true;
-        if (Creature* clawbert = me->FindNearestCreature(NPC_BMH_CLAWBERT, 60.0f))
-            if (clawbert->IsAlive())
-                clawbert->KillSelf();
-        _events.CancelEvent(EV_WHIRL);
-        _events.ScheduleEvent(EV_THUNDER, 2s);
+        _clawbert = clawbert->GetGUID();
+        _clawbertSpawnId = clawbert->GetSpawnId();
+        _events.CancelEvent(EV_ROAR);
+        if (clawbert->IsAIEnabled())
+            clawbert->AI()->Talk(TALK_CLAWBERT_EATEN);
+        me->InterruptNonMeleeSpells(false);
+        DoCastSelf(SPELL_BMH_BEST_SERVED_COLD);
+        _events.ScheduleEvent(EV_EATEN_2, 3800ms);         // live: line 5 at +3.9 s
+        _events.ScheduleEvent(EV_CLAWBERT_GONE, 7300ms);   // live: removed at +7.3 s, the cast ends at +8 s
+        _events.ScheduleEvent(EV_THUNDER, 9700ms);         // live: first Thunder Roar 1.7 s after the cast
     }
 
     void UpdateAI(uint32 diff) override
@@ -697,23 +773,67 @@ struct classic_boss_bmh_behemoth : public ScriptedAI
         if (!UpdateVictim())
             return;
         _events.Update(diff);
-        if (me->HasUnitState(UNIT_STATE_CASTING))
-            return;
 
+        // the eat's lines and Clawbert leaving run while the Behemoth is casting
         while (uint32 ev = _events.ExecuteEvent())
         {
             switch (ev)
             {
-                case EV_ROAR: DoCastSelf(SPELL_BMH_BESTIAL_ROAR); _events.Repeat(18s, 22s); break;
-                case EV_WHIRL: DoCastSelf(SPELL_BMH_WHIRLWIND); _events.Repeat(20s, 25s); break;
-                case EV_THUNDER: DoCastSelf(SPELL_BMH_THUNDER_ROAR); _events.Repeat(14s, 18s); break;
-                default: break;
+                case EV_EATEN_2:
+                    if (Creature* clawbert = ObjectAccessor::GetCreature(*me, _clawbert); clawbert && clawbert->IsAIEnabled())
+                        clawbert->AI()->Talk(TALK_CLAWBERT_EATEN_2);
+                    break;
+                case EV_CLAWBERT_GONE:
+                    if (Creature* clawbert = ObjectAccessor::GetCreature(*me, _clawbert))
+                        clawbert->DespawnOrUnsummon();
+                    break;
+                default:
+                    if (me->HasUnitState(UNIT_STATE_CASTING))
+                    {
+                        _events.Repeat(500ms);
+                        break;
+                    }
+                    Cast(ev);
+                    break;
             }
         }
     }
 
 private:
+    void Cast(uint32 ev)
+    {
+        switch (ev)
+        {
+            case EV_ROAR:
+                DoCastSelf(SPELL_BMH_BESTIAL_ROAR);
+                if (++_roars == 2)
+                    if (Creature* clawbert = me->FindNearestCreature(NPC_BMH_CLAWBERT, 60.0f); clawbert && clawbert->IsAlive() && clawbert->IsAIEnabled())
+                        clawbert->AI()->Talk(TALK_CLAWBERT_ROAR);
+                _events.Repeat(16s, 18s);
+                break;
+            case EV_WHIRL:
+                DoCastSelf(SPELL_BMH_WHIRLWIND);
+                if (!_ate)
+                    if (Creature* clawbert = me->FindNearestCreature(NPC_BMH_CLAWBERT, 60.0f); clawbert && clawbert->IsAlive() && clawbert->IsAIEnabled() && clawbert->HealthBelowPct(30))
+                        clawbert->AI()->Talk(TALK_CLAWBERT_WHIRL);
+                _events.Repeat(28s, 30s);
+                break;
+            case EV_MAUL:
+                DoCastVictim(SPELL_BMH_VICIOUS_MAUL);
+                _events.Repeat(11s, 16s);
+                break;
+            case EV_THUNDER:
+                DoCastSelf(SPELL_BMH_THUNDER_ROAR);
+                _events.Repeat(17s, 19s);
+                break;
+            default: break;
+        }
+    }
+
     EventMap _events;
+    ObjectGuid _clawbert;
+    ObjectGuid::LowType _clawbertSpawnId = 0;
+    uint8 _roars = 0;
     bool _ate = false;
 };
 
@@ -723,7 +843,7 @@ struct classic_boss_bmh_varrox : public ScriptedAI
 {
     classic_boss_bmh_varrox(Creature* creature) : ScriptedAI(creature) { }
 
-    enum : uint32 { EV_VOLLEY = 1, EV_FEAR, EV_WREST, EV_DETONATE };
+    enum : uint32 { EV_CALL = 1, EV_VOLLEY, EV_FEAR, EV_WREST, EV_DETONATE };
 
     void Reset() override
     {
@@ -731,11 +851,12 @@ struct classic_boss_bmh_varrox : public ScriptedAI
         _wrested.Clear();
     }
 
+    // live (one kill, Karrz's capture 27 Nov): a fixed 24.7 s cycle. "The shadows call!" at 11.0 s, Crimson Wrest at 13.4, Fear
+    // at 21.9, the Nightmare Detonation burst at 23.0, Shadow Bolt Volley at 24.4, then again from 35.7.
     void JustEngagedWith(Unit* /*who*/) override
     {
-        _events.ScheduleEvent(EV_VOLLEY, 6s);            // INFERRED timers
-        _events.ScheduleEvent(EV_WREST, 12s);
-        _events.ScheduleEvent(EV_FEAR, 20s);
+        me->Yell("Ha! You stand against me?", LANG_UNIVERSAL);
+        ScheduleCycle(11000ms);
     }
 
     void UpdateAI(uint32 diff) override
@@ -750,20 +871,21 @@ struct classic_boss_bmh_varrox : public ScriptedAI
         {
             switch (ev)
             {
-                case EV_VOLLEY: DoCastSelf(SPELL_BMH_SHADOW_BOLT_VOLLEY); _events.Repeat(10s, 13s); break;
+                case EV_CALL:
+                    me->Yell("The shadows call!", LANG_UNIVERSAL);
+                    ScheduleCycle(24700ms);
+                    break;
+                case EV_VOLLEY: DoCastSelf(SPELL_BMH_SHADOW_BOLT_VOLLEY); break;
                 case EV_FEAR:
                     if (Unit* target = SelectTarget(SelectTargetMethod::Random, 1, 20.0f, true))
                         DoCast(target, SPELL_BMH_FEAR);
-                    _events.Repeat(22s, 28s);
                     break;
                 case EV_WREST:
                     if (Unit* target = SelectTarget(SelectTargetMethod::Random, 1, 40.0f, true))
                     {
                         DoCast(target, SPELL_BMH_CRIMSON_WREST, CastSpellExtraArgs(TRIGGERED_FULL_MASK));
                         _wrested = target->GetGUID();
-                        _events.ScheduleEvent(EV_DETONATE, 4s);
                     }
-                    _events.Repeat(18s, 22s);
                     break;
                 case EV_DETONATE:
                     if (Unit* target = ObjectAccessor::GetUnit(*me, _wrested))
@@ -777,6 +899,16 @@ struct classic_boss_bmh_varrox : public ScriptedAI
     }
 
 private:
+    // one cycle from its "The shadows call!" (the times are from it); the next call comes 24.7 s after this one
+    void ScheduleCycle(Milliseconds call)
+    {
+        _events.ScheduleEvent(EV_CALL, call);
+        _events.ScheduleEvent(EV_WREST, call + 2400ms);
+        _events.ScheduleEvent(EV_FEAR, call + 10900ms);
+        _events.ScheduleEvent(EV_DETONATE, call + 12000ms);
+        _events.ScheduleEvent(EV_VOLLEY, call + 13400ms);
+    }
+
     EventMap _events;
     ObjectGuid _wrested;
 };
