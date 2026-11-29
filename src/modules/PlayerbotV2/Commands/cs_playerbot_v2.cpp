@@ -89,6 +89,7 @@
 #include "Bot/BotRegistry.h"
 #include "Bot/BotPersonality.h"
 #include "Bot/BotTextMgr.h"
+#include "Bot/BotPlaceNotes.h"
 #include "Api/BotLanguage.h"
 #include "Bot/BotRng.h"
 #include "Session/BotSessionMgr.h"
@@ -3429,6 +3430,10 @@ public:
         // key HR tag.
         const bool ok = Playerbot::Services::Config().reload();
         handler->PSendSysMessage("playerbot.conf reload: %s", ok ? "ok" : "failed (see server log)");
+        // The dungeon / raid notes live in the shared DB, so an edited row shows without a restart.
+        Playerbot::BotPlaceNotes::Load();
+        handler->PSendSysMessage("dungeon / raid notes: %u loaded", uint32(Playerbot::BotPlaceNotes::Count()));
+        handler->PSendSysMessage("dungeon tactics: %u loaded", uint32(Playerbot::Services::Dungeons().LoadPlaceTactics()));
         handler->PSendSysMessage("%s", Playerbot::Services::Config().effective_summary().c_str());
         return true;
     }
@@ -3906,6 +3911,8 @@ public:
 
         size_t const wps   = Services::Dungeons().LoadGeneratedRoutes();
         size_t const links = Services::Dungeons().LoadNavLinks();
+        size_t const tactics = Services::Dungeons().LoadPlaceTactics();
+        handler->PSendSysMessage("reloadroutes: %u hand-written dungeon tactic(s) reloaded.", uint32(tactics));
 
         HandcraftedRoadStorage::LoadFromDB();
         TerrainMgrDetail::ClearAppliedHandcraftedRoads();

@@ -3,6 +3,10 @@
 Port of Karrz's raid10-revamp ike3 raid logic (Karrz1/wow-1.12, src/game/PlayerBots) onto PlayerbotV2.
 
 - `RaidEncounters.h/.cpp`: rule vocabulary and per-map registry (409 MC, 469 BWL, 249 Onyxia, 531 AQ40, 533 Naxx).
+- `RaidEncounterData_WORLD.cpp`: the open-world raid bosses, keyed by continent (map 0: Lord Kazzak and the Dragons of Nightmare; map 1:
+  Azuregos and the dragons, which rotate between both continents). `Brain::Update` plans on a continent only for a group with a bot
+  fighting one of them, and only for the members within 150 y of that bot; every other reader of the rules matches their entries,
+  spells or auras, so raid groups questing on a continent are untouched. `tactics Kazzak: ...` works for them like for a raid boss.
 - `RaidEncounterData_*.cpp`: data only. MC/BWL/Onyxia ported as-is (ids match Forever's Classic VMaNGOS ports);
   Naxx is new (no ike3 source).
 - `RaidBrain.cpp`: world thread, every 300 ms, one plan per (group, raid map), right after the PvE coordinator.
@@ -48,7 +52,10 @@ Port of Karrz's raid10-revamp ike3 raid logic (Karrz1/wow-1.12, src/game/PlayerB
   polymorphs one, otherwise a paladin / rogue / bear stuns it; recomputed every plan, so it ends with the aura.
 - Boss tank swaps hand the boss over in the PvE coordinator's per-tank assignment (`ReassignTankTarget`).
 
-Known AQ40 gaps: Viscidus' freeze/shatter, Kri's death cloud, C'Thun's Dark Glare and stomach phase.
+AQ40 (RaidMechanics_AQ40.cpp + RaidEncounterData_AQ40.cpp): Viscidus' freeze (mages / shamans elected to frost him) and shatter (melee
+and hunters, globs killed on the way back, toxin clouds left), Kri's Toxic Vapors cloud (keep off his corpse), C'Thun's Dark Glare (step
+to the swept side), stomach (fight the Flesh Tentacles, leave at 8 acid stacks through area triggers 4033 / 4034) and his 45 s weakened
+window. Scenarios aq40_viscidus, aq40_bugtrio and aq40_cthun.
 - Naxx review (2026-10-06): Faerlina's worshipper sacrifice (priest MC + Widow's Embrace after each Enrage), Heigan's
   Mana Burn range for mana users, Kel'Thuzad's Chains as a controlled member and at most 3 shackled Guardians
   (`CrowdControl.maxActive`), Gluth tranq + zombies first, trash dispels/tranqs/priorities.
