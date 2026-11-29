@@ -53,7 +53,8 @@ namespace AuctionBotVanilla
     uint64 UnitValue(ItemTemplate const* proto);
 
     // AuctionHouseBot.Items.TradeGoods.MinStock: a profession material (trade goods: cloth, leather, herbs, ore, bars,
-    // enchanting materials, elemental and other parts) of up to rare quality, not one a vendor sells without limit.
+    // enchanting materials, elemental and other parts) of up to rare quality, not one a vendor sells without limit unless its
+    // market price (MarketUnitPrice) is below what that vendor asks.
     bool IsProfessionMaterial(ItemTemplate const* proto, bool soldUnlimitedByVendor);
 
     // Stack size of a profession material listing: the stock stack (20 Linen Cloth); a rare (blue) one at least blueStack
