@@ -1,6 +1,6 @@
 #include "HireBroker.h"
 #include "HireMgr.h"
-#include "OwnerRegistry.h"
+#include "../Fleet/OwnerRegistry.h"
 #include "../Services.h"
 #include "../Bot/ClassTables.h"
 #include "CharacterCache.h"

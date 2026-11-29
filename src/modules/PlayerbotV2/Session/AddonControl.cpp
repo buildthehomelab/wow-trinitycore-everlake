@@ -13,7 +13,7 @@
 #include "Fleet/BotIdentityRegistry.h"
 #include "Fleet/BotPopulationManager.h"
 #include "Fleet/BotSize.h"
-#include "Fleet/HireMgr.h"
+#include "HireHooks.h"
 #include "LfgBotFill.h"
 #include "Services.h"
 #include "Session/BotSessionMgr.h"
@@ -905,8 +905,9 @@ void HandleHireReq(uint32 client_seq, WorldSession* sess)
         SendFields(sess, client_seq, "HIRE_RESP", {"0", "0"});
         return;
     }
-    bool const must = V2::Fleet::HireMgr::Instance().MustHire(me);
-    SendFields(sess, client_seq, "HIRE_RESP", { must ? "1" : "0", std::to_string(uint32(V2::Fleet::HireMgr::ConfigMode())) });
+    V2::Fleet::HireHooks const& hire = V2::Fleet::Hiring();
+    bool const must = hire.MustHire(me);
+    SendFields(sess, client_seq, "HIRE_RESP", { must ? "1" : "0", std::to_string(uint32(hire.ConfigMode())) });
 }
 
 // ----------------------------------------------------------------------------
@@ -1821,6 +1822,7 @@ bool OnAddonWhisper(Player* sender, Player* /*receiver*/,
             && mtype != "HIRE_REQ"
             && mtype != "BOT_TRADE_VIEW"
             && mtype != "BOT_TRADE_ACCEPT"
+            && mtype != "HIRE_REQ"
             && mtype != "ASSIGN_REQ")
             return false;
     }

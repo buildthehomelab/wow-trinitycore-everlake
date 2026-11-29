@@ -467,7 +467,7 @@ bool ChatDingFire(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView const& 
     static constexpr char const* kDingVariants[] = {
         "Ding %my_level!", "%my_level achieved", "hit %my_level :)", "Level %my_level!", "ding %my_level",
     };
-    emit.guild_chat(GuildLine("guild_ding", ai, kDingVariants, 5,
+    emit.guild_chat(GuildLine("guild_ding", ai, kDingVariants, std::size(kDingVariants),
                               { { "%my_level", std::to_string(s.level()) } }));
     // Party-chat ding is handled separately in BotAI::tick (the
     // pending_ding_level_ stagger path) — don't double-emit here.
@@ -490,7 +490,7 @@ bool ChatLoginGreetFire(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView c
         "hi all", "hey :)", "o/", "hello!", "evening", "yo",
         "hi guild", "hey hey", "o/ everyone", "back online",
     };
-    emit.guild_chat(GuildLine("guild_login_greet", ai, kGreetVariants, 10));
+    emit.guild_chat(GuildLine("guild_login_greet", ai, kGreetVariants, std::size(kGreetVariants)));
     ai.note_guild_chat_login_greet(GameTime::GetGameTimeMS());
     (void)s;
     ai.set_last_rule_fired("idle:guild_chat:login_greet");
@@ -528,7 +528,7 @@ bool ChatSmalltalkFire(BotSnapshotView const&, BotAI& ai, GroupSnapshotView cons
         "this rep grind...", "soloing dungeons for chests",
         "wow my repair bill", "good music tonight, share recs",
     };
-    emit.guild_chat(GuildLine("guild_smalltalk", ai, kSmalltalkVariants, 30));
+    emit.guild_chat(GuildLine("guild_smalltalk", ai, kSmalltalkVariants, std::size(kSmalltalkVariants)));
     ai.note_guild_chat_smalltalk(GameTime::GetGameTimeMS());
     ai.set_last_rule_fired("idle:guild_chat:smalltalk");
     return true;
@@ -561,7 +561,7 @@ bool ChatTavernHangoutFire(BotSnapshotView const& s, BotAI& ai, GroupSnapshotVie
     char const* venue = (kHFaction == ::Playerbot::V2::BotGuildMgr::FACTION_ALLIANCE)
         ? "Pig & Whistle" : "Wyvern's Tail";
     static constexpr char const* kHangoutLine[] = { "anyone want to hit the tavern? %venue" };
-    emit.guild_chat(GuildLine("guild_tavern_hangout", ai, kHangoutLine, 1, { { "%venue", venue } }));
+    emit.guild_chat(GuildLine("guild_tavern_hangout", ai, kHangoutLine, std::size(kHangoutLine), { { "%venue", venue } }));
     ai.note_guild_chat_hangout(GameTime::GetGameTimeMS());
     ai.set_last_rule_fired("idle:guild_chat:tavern_hangout");
     return true;
@@ -593,7 +593,7 @@ bool ChatRivalBanterFire(BotSnapshotView const&, BotAI& ai, GroupSnapshotView co
         "watch the rivals here", "let's outperform them",
         "rival in sight, on guard", "amateurs",
     };
-    emit.guild_chat(GuildLine("guild_rival", ai, kRivalLines, 8));
+    emit.guild_chat(GuildLine("guild_rival", ai, kRivalLines, std::size(kRivalLines)));
     ai.note_guild_chat_smalltalk(GameTime::GetGameTimeMS());
     ai.set_last_rule_fired("idle:guild_chat:rival_banter");
     return true;
@@ -636,7 +636,7 @@ bool ChatQuestBragFire(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView co
         "easy gold", "quest hub clear",
         "love a good quest chain", "rolling through quests",
     };
-    emit.guild_chat(GuildLine("guild_quest_brag", ai, kBragVariants, 10));
+    emit.guild_chat(GuildLine("guild_quest_brag", ai, kBragVariants, std::size(kBragVariants)));
     ai.note_guild_chat_brag(GameTime::GetGameTimeMS());
     ai.set_last_rule_fired("idle:guild_chat:quest_brag");
     return true;
@@ -667,7 +667,7 @@ bool ChatLfmPulseGate(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView con
 bool ChatLfmPulseFire(BotSnapshotView const&, BotAI& ai, GroupSnapshotView const& /*g*/, BotIntentEmitter& emit, uint32)
 {
     static constexpr char const* kLfmLine[] = { "LFM for a dungeon, anyone?" };
-    emit.guild_chat(GuildLine("guild_lfm", ai, kLfmLine, 1));
+    emit.guild_chat(GuildLine("guild_lfm", ai, kLfmLine, std::size(kLfmLine)));
     ai.note_guild_chat_lfm(GameTime::GetGameTimeMS());
     ai.set_last_rule_fired("idle:guild_chat:lfm_pulse");
     return true;
@@ -800,12 +800,14 @@ bool EventStagingHoldFire(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView
 // ---------- idle:guild_event:tavern (dance / chat, in its place) ----------
 bool EventTavernGate(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView const& g, uint32 now_ms)
 {
-    if (!GuildChatAudienceGate(s, ai, g, now_ms)) return false;
+    // The dance is seen by anyone in the tavern, so it keeps the plain QuietGate; only the /g line
+    // in EventTavernFire waits for a human guildmate.
+    if (!GuildChatQuietGate(s, ai, g, now_ms)) return false;
     EventPlace p;
     return GuildEventPlace(s, /*tavern*/ true, p) && p.dist <= kEventPlaceReach;
 }
 
-bool EventTavernFire(BotSnapshotView const&, BotAI& ai, GroupSnapshotView const&, BotIntentEmitter& emit, uint32)
+bool EventTavernFire(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView const&, BotIntentEmitter& emit, uint32)
 {
     static constexpr uint32 kPartyEmotes[] = {
         10, 4, 3, 5, 71,
@@ -818,15 +820,15 @@ bool EventTavernFire(BotSnapshotView const&, BotAI& ai, GroupSnapshotView const&
         ai.set_last_rule_fired("idle:guild_event:tavern_dance");
         return true;
     }
-    if (ai.rng().int_range(0, 20) == 0)
+    if (s.guild_online_human_member_count() > 0 && ai.rng().int_range(0, 20) == 0)
     {
         static constexpr char const* kPartyChat[] = {
             "this is fun", "cheers everyone", "/dance",
             "best night of the week", "love these party nights",
-            "more bots should hit the tavern", "great turnout",
+            "more people should hit the tavern", "great turnout",
             "tavern night incoming", "rolling tipsy", "/toast",
         };
-        emit.guild_chat(GuildLine("guild_tavern_chat", ai, kPartyChat, 10));
+        emit.guild_chat(GuildLine("guild_tavern_chat", ai, kPartyChat, std::size(kPartyChat)));
         ai.set_last_rule_fired("idle:guild_event:tavern_chat");
         return true;
     }
@@ -867,15 +869,15 @@ bool EventStagingFire(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView con
         size_t pool_n = 1;
         if (active_kind == static_cast<uint8>(::Playerbot::V2::GuildEventKind::RaidNight))
         {
-            key = "guild_staging_raid"; pool = kRaidLines; pool_n = 5;
+            key = "guild_staging_raid"; pool = kRaidLines; pool_n = std::size(kRaidLines);
         }
         else if (active_kind == static_cast<uint8>(::Playerbot::V2::GuildEventKind::DungeonNight))
         {
-            key = "guild_staging_dungeon"; pool = kDungeonLines; pool_n = 5;
+            key = "guild_staging_dungeon"; pool = kDungeonLines; pool_n = std::size(kDungeonLines);
         }
         else if (active_kind == static_cast<uint8>(::Playerbot::V2::GuildEventKind::BgNight))
         {
-            key = "guild_staging_bg"; pool = kBgLines; pool_n = 5;
+            key = "guild_staging_bg"; pool = kBgLines; pool_n = std::size(kBgLines);
         }
         emit.guild_chat(GuildLine(key, ai, pool, pool_n));
         ai.set_last_rule_fired("idle:guild_event:staging_chat");
