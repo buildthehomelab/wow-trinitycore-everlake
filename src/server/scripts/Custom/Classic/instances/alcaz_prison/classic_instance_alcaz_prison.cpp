@@ -56,6 +56,7 @@
 #include "SpellInfo.h"
 #include "SpellMgr.h"
 #include "classic_dungeon_encounter_tracker.h"
+#include <algorithm>
 #include <iterator>
 #include <list>
 
@@ -104,7 +105,6 @@ constexpr CAPAbility CAPAbilities[] =
     { 255702, 3391, CAP_T_SELF, 11000, 15000, 20000, 2 },   // Blazeroar: Thrash (self, phase 2)
     { 255702, 9573, CAP_T_SELF, 12500, 15000, 20000, 2 },   // Blazeroar: Flame Breath (self, phase 2)
     { 255702, 12466, CAP_T_RANDOM, 10000, 8000, 12000, 1 },   // Blazeroar: Fireball (random, phase 1)
-    { 255702, 15716, CAP_T_SELF, 15500, 15000, 20000, 2 },   // Blazeroar: Enrage (self, phase 2)
     { 255702, 18399, CAP_T_RANDOM, 13000, 8000, 12000, 1 },   // Blazeroar: Flamestrike (random, phase 1)
     { 255702, 1271593, CAP_T_SELF, 18500, 15000, 20000, 2 },   // Blazeroar: Fear (self, phase 2)
     { 255702, 1271604, CAP_T_SELF, 20000, 15000, 20000, 2 },   // Blazeroar: Searing Scales (self, phase 2)
@@ -138,6 +138,23 @@ struct CAPReveal
 constexpr CAPReveal CAPReveals[] =
 {
     { 255702, 1267176, 1275847, 30, 149885 },
+};
+
+// Live lines (Karrz1/ForeverCore 0.1.40, from a live clear of 26 November 2026, client 71139; creature_text with live's broadcast
+// texts in the world data): every boss but Ca'zass yells group 0 on aggro. Blazeroar says group 1 when he shows his true form
+// (live: 27 s into the fight, taken as the reveal), emotes group 2 as he enrages (live: 28 s after that line, then every 45 s
+// as before) and says group 3 on death.
+constexpr uint32 CAPAggroYellBosses[] = { 255391, 257016, 256236, 255702 };   // Wrex, Katerina, The Questioner, Blazeroar
+constexpr uint32 CAP_SPELL_BLAZEROAR_ENRAGE = 15716;
+constexpr uint32 CAP_EVENT_ENRAGE = 1000;                       // above the CAPAbilities event ids
+constexpr Milliseconds CAP_ENRAGE_AFTER_REVEAL = 28s;
+constexpr Milliseconds CAP_ENRAGE_REPEAT = 45s;
+enum CAPBlazeroarTexts : uint8
+{
+    CAP_SAY_AGGRO = 0,
+    CAP_SAY_REVEAL = 1,
+    CAP_EMOTE_ENRAGE = 2,
+    CAP_SAY_DEATH = 3
 };
 
 constexpr ClassicDungeonBossEntry CAPBossEntries[] =
@@ -263,6 +280,9 @@ struct classic_boss_alcaz_prison : public ScriptedAI
 
     void JustEngagedWith(Unit* who) override
     {
+        if (std::ranges::find(CAPAggroYellBosses, me->GetEntry()) != std::end(CAPAggroYellBosses))
+            Talk(CAP_SAY_AGGRO);
+
         for (CAPEscort const& escort : CAPEscorts)
         {
             if (escort.Boss != me->GetEntry())
@@ -289,6 +309,11 @@ struct classic_boss_alcaz_prison : public ScriptedAI
         if (!reveal || _phase != 1 || !me->HealthBelowPctDamaged(reveal->Pct, damage))
             return;
         _phase = 2;
+        if (me->GetEntry() == CAP_NPC_BLAZEROAR)
+        {
+            Talk(CAP_SAY_REVEAL);
+            _events.ScheduleEvent(CAP_EVENT_ENRAGE, CAP_ENRAGE_AFTER_REVEAL);
+        }
         me->InterruptNonMeleeSpells(false);
         DoCastSelf(reveal->RevealSpell, true);
         if (reveal->IllusionSpell)
@@ -307,6 +332,13 @@ struct classic_boss_alcaz_prison : public ScriptedAI
 
         while (uint32 ev = _events.ExecuteEvent())
         {
+            if (ev == CAP_EVENT_ENRAGE)
+            {
+                Talk(CAP_EMOTE_ENRAGE);
+                DoCastSelf(CAP_SPELL_BLAZEROAR_ENRAGE, CastSpellExtraArgs(TRIGGERED_FULL_MASK));
+                _events.Repeat(CAP_ENRAGE_REPEAT);
+                continue;
+            }
             if (ev == 0 || ev > std::size(CAPAbilities))
                 continue;
             CAPAbility const& ability = CAPAbilities[ev - 1];
@@ -336,6 +368,12 @@ struct classic_boss_alcaz_prison : public ScriptedAI
             }
             _events.Repeat(Milliseconds(urand(ability.MinMs, ability.MaxMs)));
         }
+    }
+
+    void JustDied(Unit* /*killer*/) override
+    {
+        if (me->GetEntry() == CAP_NPC_BLAZEROAR)
+            Talk(CAP_SAY_DEATH);
     }
 
 private:

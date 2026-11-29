@@ -1778,7 +1778,14 @@ void GameObject::Update(uint32 diff)
             }
 
             if (!m_respawnDelayTime)
+            {
+                // A consumable chest a script summoned with no despawn time (Archaedas' Ancient Treasure in Uldaman) is used up once
+                // looted. Left in the world it went straight from not ready back to ready with fresh loot (no restock timer), so it
+                // could be looted again and again (Discord, Gefest666)
+                if (GetGoType() == GAMEOBJECT_TYPE_CHEST && GetGOInfo()->IsDespawnAtAction() && !m_spawnedByDefault && !m_spawnId)
+                    Delete();
                 return;
+            }
 
             if (!m_spawnedByDefault)
             {
@@ -2407,6 +2414,12 @@ bool GameObject::ActivateToQuest(Player const* target) const
     {
         case GAMEOBJECT_TYPE_QUESTGIVER:
         {
+            // A quest giver object with its own gossip can always be clicked, as on live: the Un'Goro Crystal Pylons
+            // (164955-164957) offer "Examine the pylon" to players on The Northern/Eastern/Western Pylon (4285/4287/4288),
+            // quests they do not give or end. Gated on quest status only, they could be clicked in GM mode only.
+            if (GetGOInfo()->questgiver.gossipID)
+                return true;
+
             if ((target->GetQuestDialogStatus(this) & ~QuestGiverStatusFutureMask) != QuestGiverStatus::None)
                 return true;
             break;
@@ -2543,10 +2556,17 @@ void GameObject::ActivateObject(GameObjectActions action, int32 param, WorldObje
         case GameObjectActions::Open:
             if (unitCaster)
                 Use(unitCaster);
+            // A gameobject's own script (a lever, a lock, a torch) opening a door or button has no unit to "use" it with, and the
+            // open was dropped: the Shadowfang Keep cell levers, the Blackrock Depths Shadowforge Lock and every other ported lever
+            // script did nothing. A door or button needs no user to open (Use() calls the same thing for them).
+            else if (GetGoType() == GAMEOBJECT_TYPE_DOOR || GetGoType() == GAMEOBJECT_TYPE_BUTTON)
+                UseDoorOrButton(0, false, nullptr);
             break;
         case GameObjectActions::OpenAndUnlock:
             if (unitCaster)
                 UseDoorOrButton(0, false, unitCaster);
+            else if (GetGoType() == GAMEOBJECT_TYPE_DOOR || GetGoType() == GAMEOBJECT_TYPE_BUTTON)
+                UseDoorOrButton(0, false, nullptr);
             RemoveFlag(GO_FLAG_LOCKED);
             break;
         case GameObjectActions::Close:

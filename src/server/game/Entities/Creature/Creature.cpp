@@ -2492,7 +2492,14 @@ void Creature::Respawn(bool force)
     else
     {
         if (m_spawnId)
+        {
+            // An explicit respawn (script, GM command) brings the spawn back now. Map::CheckRespawn holds a respawn while the
+            // spawn's corpse still lies on the map (one body per spawn), so this corpse goes first; otherwise a scripted event
+            // reset waited for the corpse to decay (up to 5 minutes for an elite) before its creature came back.
+            if (getDeathState() == CORPSE && !IsSummon() && !IsDestroyedObject())
+                RemoveCorpse(false, true);
             GetMap()->Respawn(SPAWN_TYPE_CREATURE, m_spawnId);
+        }
     }
 
     TC_LOG_DEBUG("entities.unit", "Respawning creature {} ({})",

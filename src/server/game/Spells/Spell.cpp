@@ -2745,6 +2745,15 @@ int64 Spell::GetCorpseTargetCountForEffect(SpellEffIndex effect) const
     });
 }
 
+// SPELL_ATTR1_THREAT_ONLY_ON_MISS: a hit leaves the target out of combat, only a failed cast engages it (Pick Pocket, Mind Soothe, Soothe
+// Animal). Pick Pocket put the rogue and the mark in combat on every success, and the mark came after the rogue once it walked off 30-40 y
+// (RU Discord, Nursa, 11-22). A spell with damage over time (the pets' Scorpid Poison carries the flag too) keeps its combat.
+static bool NoCombatOnHit(SpellInfo const* spellInfo, SpellMissInfo missCondition)
+{
+    return missCondition == SPELL_MISS_NONE && spellInfo->HasAttribute(SPELL_ATTR1_THREAT_ONLY_ON_MISS) &&
+        !spellInfo->HasAura(SPELL_AURA_PERIODIC_DAMAGE);
+}
+
 void Spell::TargetInfo::PreprocessTarget(Spell* spell)
 {
     Unit* unit = spell->m_caster->GetGUID() == TargetGUID ? spell->m_caster->ToUnit() : ObjectAccessor::GetUnit(*spell->m_caster, TargetGUID);
@@ -2764,7 +2773,8 @@ void Spell::TargetInfo::PreprocessTarget(Spell* spell)
     else if (MissCondition == SPELL_MISS_REFLECT && ReflectResult == SPELL_MISS_NONE)
         _spellHitTarget = spell->m_caster->ToUnit();
 
-    if (spell->m_originalCaster && MissCondition != SPELL_MISS_EVADE && !spell->m_originalCaster->IsFriendlyTo(unit) && (!spell->m_spellInfo->IsPositive() || spell->m_spellInfo->HasEffect(SPELL_EFFECT_DISPEL)) && (spell->m_spellInfo->HasInitialAggro() || unit->IsEngaged()))
+    if (spell->m_originalCaster && MissCondition != SPELL_MISS_EVADE && !spell->m_originalCaster->IsFriendlyTo(unit) && (!spell->m_spellInfo->IsPositive() || spell->m_spellInfo->HasEffect(SPELL_EFFECT_DISPEL)) && (spell->m_spellInfo->HasInitialAggro() || unit->IsEngaged()) &&
+        !NoCombatOnHit(spell->m_spellInfo, MissCondition))
         unit->SetInCombatWith(spell->m_originalCaster);
 
     // if target is flagged for pvp also flag caster if a player
@@ -6022,6 +6032,9 @@ void Spell::HandleThreatSpells()
         float threatToAdd = threat;
         if (ihit->MissCondition != SPELL_MISS_NONE)
             threatToAdd = 0.0f;
+        // a Pick Pocket that succeeds leaves no threat either (NoCombatOnHit): an entry on the mark's threat list engaged it with the rogue
+        if (NoCombatOnHit(m_spellInfo, ihit->MissCondition))
+            continue;
 
         Unit* target = ObjectAccessor::GetUnit(*unitCaster, ihit->TargetGUID);
         if (!target)
@@ -7773,6 +7786,14 @@ SpellCastResult Spell::CheckRange(bool strict) const
     if (!strict && m_casttime == 0)
         return SPELL_CAST_OK;
 
+    // Classic 1.60: an effect a proc puts on the unit the triggering hit struck, whose own range is "Self Only" (range 1, 0 yd), has no
+    // range of its own: the hit that triggered it already reached that unit. Without this, Improved Starfire's stun 16922, Improved
+    // Concussive Shot's stun 19410 and the Bow and Gun Specialization effects failed on every ranged hit (only a target within combat
+    // reach was in range); cast-repeat on dev 11-24: 23 procs of 19410 from 100 Concussive Shots, every one refused.
+    if (m_triggeredByAuraSpell && m_spellInfo->RangeEntry && m_spellInfo->RangeEntry->ID == 1)
+        if (Unit const* target = m_targets.GetUnitTarget(); target && target != m_caster)
+            return SPELL_CAST_OK;
+
     auto [minRange, maxRange] = GetMinMaxRange(strict);
 
     // dont check max_range to strictly after cast
@@ -9102,7 +9123,8 @@ void Spell::PreprocessSpellLaunch(TargetInfo& targetInfo)
         targetInfo.MissCondition = SPELL_MISS_IMMUNE;
 
     // This will only cause combat - the target will engage once the projectile hits (in Spell::TargetInfo::PreprocessTarget)
-    if (m_originalCaster && targetInfo.MissCondition != SPELL_MISS_EVADE && !m_originalCaster->IsFriendlyTo(targetUnit) && (!m_spellInfo->IsPositive() || m_spellInfo->HasEffect(SPELL_EFFECT_DISPEL)) && (m_spellInfo->HasInitialAggro() || targetUnit->IsEngaged()))
+    if (m_originalCaster && targetInfo.MissCondition != SPELL_MISS_EVADE && !m_originalCaster->IsFriendlyTo(targetUnit) && (!m_spellInfo->IsPositive() || m_spellInfo->HasEffect(SPELL_EFFECT_DISPEL)) && (m_spellInfo->HasInitialAggro() || targetUnit->IsEngaged()) &&
+        !NoCombatOnHit(m_spellInfo, targetInfo.MissCondition))
         m_originalCaster->SetInCombatWith(targetUnit, true);
 
     Unit* unit = nullptr;

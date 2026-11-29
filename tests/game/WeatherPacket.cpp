@@ -22,7 +22,8 @@
 
 // advocaite/TrinityCore#294: SMSG_WEATHER carries the 1.60 client's Weather.db2 row of the same kind and strength that has
 // WeatherXParticulate rows (checked against 1.60.1.70862: each target row has 1-3 particulate rows and the same Type),
-// not the legacy row the server keeps internally.
+// not the legacy row the server keeps internally. Heavy rain and the three snows use the ids live 71037 sends (Karrz 0.1.40;
+// 586 is rain with thunder).
 namespace
 {
     uint32 SentWeatherId(WeatherState state)
@@ -36,8 +37,8 @@ namespace
 TEST_CASE("Rain, snow, sandstorm and thunder are sent as the client's particle rows", "[WeatherPacket]")
 {
     for (auto [state, clientId] : {
-        std::pair{ WEATHER_STATE_LIGHT_RAIN, 625u }, { WEATHER_STATE_MEDIUM_RAIN, 579u }, { WEATHER_STATE_HEAVY_RAIN, 586u },
-        { WEATHER_STATE_LIGHT_SNOW, 588u }, { WEATHER_STATE_MEDIUM_SNOW, 589u }, { WEATHER_STATE_HEAVY_SNOW, 590u },
+        std::pair{ WEATHER_STATE_LIGHT_RAIN, 625u }, { WEATHER_STATE_MEDIUM_RAIN, 579u }, { WEATHER_STATE_HEAVY_RAIN, 580u },
+        { WEATHER_STATE_LIGHT_SNOW, 628u }, { WEATHER_STATE_MEDIUM_SNOW, 629u }, { WEATHER_STATE_HEAVY_SNOW, 630u },
         { WEATHER_STATE_LIGHT_SANDSTORM, 592u }, { WEATHER_STATE_MEDIUM_SANDSTORM, 600u }, { WEATHER_STATE_HEAVY_SANDSTORM, 602u },
         { WEATHER_STATE_THUNDERS, 584u } })
     {

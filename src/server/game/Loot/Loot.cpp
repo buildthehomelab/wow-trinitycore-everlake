@@ -741,6 +741,18 @@ void LootRoll::Finish(RollVoteMap::const_iterator winnerItr)
             }
             else
                 player->StoreLootItem(m_loot->GetOwnerGUID(), m_lootItem->LootListId, m_loot);
+
+            // A roll usually ends after everyone has closed the loot window, so no loot release runs for the corpse once the winner
+            // takes the last item. Do the release's empty corpse step here: else the corpse keeps its loot sparkle and can't be skinned.
+            if (m_loot->isLooted() && m_loot->GetOwnerGUID().IsCreatureOrVehicle())
+            {
+                if (Creature* creature = m_map->GetCreature(m_loot->GetOwnerGUID()); creature && creature->IsFullyLooted())
+                {
+                    creature->RemoveDynamicFlag(UNIT_DYNFLAG_LOOTABLE);
+                    if (!creature->IsAlive())
+                        creature->AllLootRemovedFromCorpse();
+                }
+            }
         }
     }
     m_isStarted = false;

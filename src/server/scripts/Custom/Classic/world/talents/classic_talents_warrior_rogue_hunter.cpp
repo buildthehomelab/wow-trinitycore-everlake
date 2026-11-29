@@ -93,6 +93,7 @@ enum ClassicWarriorRogueHunterTalents
     SPELL_HUNTER_EXPOSE_PREY_STATE              = 1310726,  // gives the defensive aura state (SpellInfo::_LoadAuraState): Mongoose Bite
     SPELL_HUNTER_IMPROVED_MEND_PET              = 19572,    // effect 0: cleanse chance per heal (dummy)
     SPELL_HUNTER_IMPROVED_MEND_PET_DISPEL       = 24406,    // dispel 1 Curse, Disease, Magic or Poison on the pet
+    SPELL_HUNTER_SUMMON_HAWK_ASSAULT            = 1293248,  // summons Hawk 264850 (SummonProperties 6837) for 18 s at the dive's target
     // Karrz 0.1.39
     SPELL_WARRIOR_BERSERKER_RAGE                = 18499,
     SPELL_WARRIOR_IMPROVED_BERSERKER_RAGE_RAGE  = 23690,    // energize rage (base points: rage x10)
@@ -2010,6 +2011,66 @@ class classic_spell_hun_summon_hawk : public SpellScript
     }
 };
 
+// 1312639 - Summon Hawk, the missile every Summon Hawk rank fires (effect 1, TRIGGER_MISSILE): "dealing ... damage and continuing its
+// assault for $1293248d". Its only effect is a dummy the client leaves to the server, so the dive hit once and no hawk ever appeared.
+// The dummy calls the hawk: 1293248 summons Hawk 264850 beside the struck enemy for 18 s. From Karrz1/ForeverCore 0.1.40.
+class classic_spell_hun_summon_hawk_missile : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_HUNTER_SUMMON_HAWK_ASSAULT });
+    }
+
+    void HandleDummy(SpellEffIndex /*effIndex*/)
+    {
+        Unit* hunter = GetCaster();
+        Unit* target = GetHitUnit();
+        if (!hunter || !target || !target->IsAlive())
+            return;
+
+        hunter->CastSpell(target, SPELL_HUNTER_SUMMON_HAWK_ASSAULT, CastSpellExtraArgs(TRIGGERED_FULL_MASK).SetTriggeringSpell(GetSpell()));
+    }
+
+    void Register() override
+    {
+        OnEffectHitTarget += SpellEffectFn(classic_spell_hun_summon_hawk_missile::HandleDummy, EFFECT_0, SPELL_EFFECT_DUMMY);
+    }
+};
+
+// 1293248 - Summon Hawk (the 18 s hawk): a guardian only joins a fight its owner is in, and a hunter shooting from range is often not yet
+// in combat with the dive's target, so the fresh hawk is sent at the enemy the dive struck (the cast's explicit target). The hawk's own AI
+// (classic_npc_hun_summoned_hawk) keeps it there.
+class classic_spell_hun_summon_hawk_assault : public SpellScript
+{
+    void HandleAfterCast()
+    {
+        Unit* hunter = GetCaster();
+        Unit* target = GetExplTargetUnit();
+        if (!hunter || !target || !target->IsAlive())
+            return;
+
+        SpellEffectInfo const& summonEffect = GetSpellInfo()->GetEffect(EFFECT_0);
+        if (!summonEffect.IsEffect(SPELL_EFFECT_SUMMON) || summonEffect.MiscValue <= 0)
+            return;
+
+        std::list<Creature*> hawks;
+        hunter->GetCreatureListWithEntryInGrid(hawks, uint32(summonEffect.MiscValue), 60.0f);
+        for (Creature* hawk : hawks)
+        {
+            TempSummon* summon = hawk->ToTempSummon();
+            if (!summon || summon->GetSummonerGUID() != hunter->GetGUID() || hawk->IsInCombat() || !hawk->IsAIEnabled())
+                continue;
+
+            hawk->AI()->AttackStart(target);
+        }
+    }
+
+    void Register() override
+    {
+        AfterCast += SpellCastFn(classic_spell_hun_summon_hawk_assault::HandleAfterCast);
+    }
+};
+
 // 264850 - Hawk, the guardian of Summon Hawk. WoW Forever notes: "Summon Hawk will now stick your Hawk to the target that it was summoned
 // on" (70450, Oct 16); "Summoned Hawks now attack the target they're summoned on even if the player's pet is set to Passive" and
 // "Summoned Hawks will attack your current target if they are not actively attacking a target" (71139, Nov 25). The sniffed SmartAI
@@ -2529,6 +2590,8 @@ void AddSC_classic_talents_warrior_rogue_hunter()
     RegisterSpellScript(classic_spell_hun_readiness);
     RegisterSpellScript(classic_spell_hun_refocus);
     RegisterSpellScript(classic_spell_hun_summon_hawk);
+    RegisterSpellScript(classic_spell_hun_summon_hawk_missile);
+    RegisterSpellScript(classic_spell_hun_summon_hawk_assault);
     RegisterCreatureAI(classic_npc_hun_summoned_hawk);
     RegisterSpellScript(classic_spell_hun_dismiss_pet_hawks);
     new classic_unit_hun_rapid_killing();
