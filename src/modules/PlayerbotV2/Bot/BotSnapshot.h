@@ -1386,7 +1386,8 @@ struct MailboxState
 // closest first, at most kMaxGroundHazards. Read by the [raid_hazard]
 // step-out (State_Idle RaidHazardStepOut) and as a stand-point filter by the
 // raid spacing / approach / LoS / cone rules.
-enum class GroundHazardSource : uint8 { DynObject = 1, AreaTrigger = 2, TriggerCreature = 3, GoTrap = 4 };
+// Ping: a group member's Warning ping on the ground (Bot/BotPings.h), a few seconds of "keep off this spot".
+enum class GroundHazardSource : uint8 { DynObject = 1, AreaTrigger = 2, TriggerCreature = 3, GoTrap = 4, Ping = 5 };
 struct GroundHazard
 {
     float      x = 0.f, y = 0.f, z = 0.f;

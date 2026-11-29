@@ -1058,6 +1058,35 @@ Playerbot.AddonHint.DelaySec = 30
 Playerbot.AddonHint.Url = "https://github.com/Karrz1/Karrz-playerbots-wow-forever/raw/main/addon/ForeverBots-addon.zip"
 
 #
+#  Playerbot.Ping.React      (default 1) The bots act on their owner's group pings (the ping wheel, G key):
+#                              Attack on a mob       they attack it (and take it off the ignore list)
+#                              Assist on a mob       the same as Attack
+#                              Assist on a member    while it is hurt, healers heal only that member and the tanks for
+#                                                    HealFocusSec; the others attack what is hitting that member
+#                              Warning / Not a threat on a mob   no bot attacks it until it attacks the group (2 min at most)
+#                              Threat on a mob       the tanks taunt it, everyone else may attack it again
+#                              Warning on the ground in a dungeon or raid   the bots step out of that spot like bad ground
+#                                                    (WarningZoneYd round it, for WarningZoneSec)
+#                              On my way on the ground   they fall back to that spot
+#                            0 = the bots ignore pings (a "Place at cursor" spot still takes a ping).
+#  Playerbot.Ping.Send       (default 1) In a dungeon or raid the bots ping for the real players in their group: the tank pings Attack on the
+#                            mob it pulls, a bot with a mob on it that is not the tank pings Threat on that mob, a healer
+#                            below LowManaPct mana in a fight pings Warning on itself (with its mana). The group's
+#                            "restrict pings" setting applies to bots too. 0 = bots never ping.
+#  Playerbot.Ping.SendGapMs  at least this long between two bot pings in one group (500-60000, default 3000).
+#  Playerbot.Ping.WarningZoneSec / WarningZoneYd / HealFocusSec / LowManaPct   see above (15 s, 8 yards, 6 s, 20%).
+#  A player turns both off for himself with "pings off" in party chat or a whisper to a bot, and on again with "pings on"
+#  (until the next restart).
+#
+Playerbot.Ping.React = 1
+Playerbot.Ping.Send = 1
+Playerbot.Ping.SendGapMs = 3000
+Playerbot.Ping.WarningZoneSec = 15
+Playerbot.Ping.WarningZoneYd = 8
+Playerbot.Ping.HealFocusSec = 6
+Playerbot.Ping.LowManaPct = 20
+
+#
 #  Playerbot.Language.Enable  (default 1, on) The bots answer each player in the language of that player's game client (Russian for
 #                             a ruRU client, English otherwise): whispers, party / raid chat, say, and the .bot command replies. A
 #                             line with no translation yet comes in English. A player can choose with .bot language auto|en|ru

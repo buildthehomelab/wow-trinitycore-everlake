@@ -54,6 +54,7 @@
 #include "Bot/BotArchetype.h"
 #include "Bot/BotRng.h"
 #include "Bot/BotCommandParser.h"
+#include "Bot/BotPings.h"
 #include "Bot/BotChatModel.h"
 #include "Bot/BotChatReactor.h"
 #include "Bot/GuildWhisperInvite.h"
@@ -1852,6 +1853,15 @@ void Module::OnWorldUpdate(std::chrono::milliseconds diff)
             last_hint_check = total;
             SendDueAddonHints();
             RecheckArenaWaits(GameTime::GetGameTimeMS());   // real parties in an arena queue with no team against them
+        }
+    }
+    {
+        // The bots' own pings and the end of a ping's short heal focus (Bot/BotPings.h).
+        static std::chrono::milliseconds last_ping_tick{0};
+        if (total - last_ping_tick >= std::chrono::milliseconds(1000))
+        {
+            last_ping_tick = total;
+            BotPings::Tick(GameTime::GetGameTimeMS());
         }
     }
     {
@@ -4382,6 +4392,8 @@ void Module::RouteGroupOrder(Player* sender, Group* group, std::string order)
         return;
     if (BotCommandParser::ApplyIgnoreOrder(sender, order, "group"))
         return;
+    if (BotPings::ApplyPingsOrder(sender, order, "group"))
+        return;
     if (BotCommandParser::ApplyPlaceOrder(sender, order, "group"))
         return;
     if (BotCommandParser::ApplyRaidResetOrder(sender, order, "group"))
@@ -4571,12 +4583,11 @@ void Module::OnAddonOrder(Player* sender, Group* group, std::string const& prefi
 
 void Module::OnGroupPingUnit(Player* sender, Group* group, Unit* target, uint8 type)
 {
-    if (!initialized_ || !sender || !group || !target || type != 0) return;   // 0 = PingSubjectType::Attack
-    if (target->IsPlayer() || !target->IsAlive() || !sender->IsValidAttackTarget(target)) return;
-    TC_LOG_INFO("playerbot.v2", "[ping] {} pings attack on {}", sender->GetName(), target->GetName());
-    // "attack" acts on the sender's selection: the ping picks the mob.
-    sender->SetSelection(target->GetGUID());
-    RouteGroupOrder(sender, group, "attack");
+    if (!initialized_ || !sender || !group || !target) return;
+    // Playerbot.Ping.React and the sender's own "pings off" (Bot/BotPings.h).
+    if (!Services::Config().ping_react() || !BotPings::PlayerWantsPings(sender->GetSession() ? sender->GetSession()->GetAccountId() : 0))
+        return;
+    BotPings::ReactToUnitPing(sender, group, target, type);
 }
 
 void Module::OnGroupPingPoint(Player* sender, Group* group, Position const& point, uint8 type)
@@ -4589,26 +4600,9 @@ void Module::OnGroupPingPoint(Player* sender, Group* group, Position const& poin
                     point.GetPositionY(), type);
         return;
     }
-    if (type != 3) return;   // 3 = PingSubjectType::OnMyWay
-    uint32 const account = sender->GetSession() ? sender->GetSession()->GetAccountId() : 0;
-    if (account == 0) return;
-    uint32 set = 0;
-    for (GroupReference const& itr : group->GetMembers())
-    {
-        Player* m = itr.GetSource();
-        if (!m || m == sender || !m->IsAlive() || m->GetMapId() != sender->GetMapId()) continue;
-        BotId const mid = m->GetGUID().GetCounter();
-        if (!Services::Registry().has(mid) || !BotCommandParser::ControlsForGroupOrder(sender, m)) continue;
-        if (BotAI* ai = Services::Registry().ai(mid))
-        {
-            ai->set_rally_point(sender->GetMapId(), point.GetPositionX(), point.GetPositionY(), point.GetPositionZ());
-            ++set;
-        }
-    }
-    if (!set) return;
-    TC_LOG_INFO("playerbot.v2", "[ping] {} pings on my way to ({:.1f},{:.1f}): {} bots fall back there", sender->GetName(),
-                point.GetPositionX(), point.GetPositionY(), set);
-    RouteGroupOrder(sender, group, "fallback");
+    if (!Services::Config().ping_react() || !BotPings::PlayerWantsPings(sender->GetSession() ? sender->GetSession()->GetAccountId() : 0))
+        return;
+    BotPings::ReactToPointPing(sender, group, point, type);
 }
 
 void Module::OnWorldMarkerPlaced(Player* sender, Position const& point)

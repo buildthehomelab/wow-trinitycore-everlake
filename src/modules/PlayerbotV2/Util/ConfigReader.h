@@ -505,6 +505,16 @@ public:
     bool   addon_hint_enabled()         const { return addon_hint_enabled_; }
     uint32 addon_hint_delay_sec()       const { return addon_hint_delay_sec_; }
     std::string const& addon_hint_url() const { return addon_hint_url_; }
+    // The retail ping system (Bot/BotPings.h). React: the bots act on their owner's pings (Attack, Assist, Warning, Threat, Not a
+    // threat, On my way). Send: the bots ping for the real players in their group (the tank's pull, a mob loose on a healer or damage
+    // dealer, a healer low on mana). Each player can also turn both off for himself with "pings off".
+    bool   ping_react()                 const { return ping_react_; }
+    bool   ping_send()                  const { return ping_send_; }
+    uint32 ping_send_gap_ms()           const { return ping_send_gap_ms_; }
+    uint32 ping_warning_zone_ms()       const { return ping_warning_zone_ms_; }
+    float  ping_warning_zone_yd()       const { return ping_warning_zone_yd_; }
+    uint32 ping_heal_focus_ms()         const { return ping_heal_focus_ms_; }
+    uint32 ping_low_mana_pct()          const { return ping_low_mana_pct_; }
     bool behavior_pull_discipline()     const { return bhv_pull_discipline_; }
     bool behavior_solo_flee()           const { return bhv_solo_flee_; }
     bool behavior_druid_heal_form()     const { return bhv_druid_heal_form_; }
@@ -785,6 +795,13 @@ private:
     float  bhv_aggressive_radius_yd_ = 10.0f;
     bool   bhv_fidget_               = true;
     bool        addon_hint_enabled_   = false;
+    bool        ping_react_           = true;
+    bool        ping_send_            = true;
+    uint32      ping_send_gap_ms_     = 3000;
+    uint32      ping_warning_zone_ms_ = 15000;
+    float       ping_warning_zone_yd_ = 8.0f;
+    uint32      ping_heal_focus_ms_   = 6000;
+    uint32      ping_low_mana_pct_    = 20;
     uint32      addon_hint_delay_sec_ = 30;
     std::string addon_hint_url_       = "https://github.com/Karrz1/Karrz-playerbots-wow-forever/raw/main/addon/ForeverBots-addon.zip";
     bool   bhv_pull_discipline_      = true;
