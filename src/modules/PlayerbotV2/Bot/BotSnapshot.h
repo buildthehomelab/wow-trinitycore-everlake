@@ -15,6 +15,7 @@
 #include "Raid/RaidOrder.h"
 #include "Quest/CompanionQuest.h"   // CompanionQuestState (companion_quest)
 #include "Quest/QuestTactics.h"     // QuestTacticState (quest_tactics)
+#include "Profession/ProfessionTactics.h"   // ProfessionPlanState (profession_plan)
 #include <algorithm>
 #include <array>
 #include <string>
@@ -2974,6 +2975,9 @@ struct BotSnapshot
     // Per-quest tactics of the quests in the bot's log (kill first, weaken then use an item) and the escort NPC it walks with.
     // Built by QuestTactics::BuildState on the world thread (Bot/Quest/QuestTactics.h).
     QuestTacticState quest_tactics{};
+    // How the bot levels its crafting professions: the recipe to craft for skill, the vendor reagents to buy for it and a trainer
+    // trip. Built by ProfessionTactics::BuildState on the world thread (Bot/Profession/ProfessionTactics.h).
+    ProfessionPlanState profession_plan{};
 
     // Open-gossip snapshot. When the bot has emitted interact_with_npc and
     // the server has populated PlayerTalkClass with a menu, the builder
@@ -3193,6 +3197,7 @@ struct BotSnapshot
         quest_log.reset();
         companion_quest.reset();
         quest_tactics.reset();
+        profession_plan.reset();
         gossip.reset();
         quest_discovery.reset();
         loot.reset();

@@ -19634,7 +19634,15 @@ bool AutoactDispatch(BotSnapshotView const& s, BotAI& ai,
                 const uint32 wtn_now_ms = s.published_at_ms();
                 for (auto const& obj : s.raw().world_objects.nearby_objects)
                 {
-                    if (obj.go_type != GO_GATHERING_NODE_LOCAL) continue;
+                    // A modern node (type 50), or on Classic an herb or vein: a chest locked by Herbalism or Mining
+                    // (gather_skill), closed, and within the bot's skill (idle:gather's Gatherable). The type-50 test alone
+                    // never matched a Classic node, so this seek never ran on the realm.
+                    if (obj.go_type != GO_GATHERING_NODE_LOCAL)
+                    {
+                        if (obj.gather_skill == 0 || !obj.gather_ready) continue;
+                        uint16 const have = s.skill_value(obj.gather_skill);
+                        if (have == 0 || have < obj.gather_req || s.is_skill_capped(obj.gather_skill)) continue;
+                    }
                     if (ai.action_recently_tried(BotAI::ActionKind::WanderToNode,
                                                  obj.guid.GetCounter(), wtn_now_ms))
                         continue;
@@ -21560,6 +21568,17 @@ bool AutoactDispatch(BotSnapshotView const& s, BotAI& ai,
             // recipe order is whatever the snapshot delivered (no further
             // tiebreak — server cooldowns make sequential casts deterministic
             // anyway).
+            // The profession plan's recipe first (Bot/Profession/ProfessionTactics.h): the one the bot buys reagents for.
+            for (auto const& pc : s.raw().profession_plan.crafts)
+            {
+                if (s.is_skill_capped(pc.skill)) continue;
+                const RecipeColor c = ResolveRecipeColor(pc.spell, s.skill_value(pc.skill));
+                if (c == RecipeColor::Gray || c == RecipeColor::Unknown) continue;
+                if (!RecipeFocusNear(s, pc.spell) || !s.is_ready(pc.spell) || !s.has_reagents(pc.spell)) continue;
+                emit.cast(pc.spell);
+                ai.set_last_rule_fired("idle:craft_skillup");
+                return true;
+            }
             uint32      best_spell = 0;
             RecipeColor best_color = RecipeColor::Unknown;
             uint16      best_skill = 0xFFFFu;
@@ -21568,6 +21587,7 @@ bool AutoactDispatch(BotSnapshotView const& s, BotAI& ai,
                 RecipeMeta const* meta = FindRecipeMeta(spell_id);
                 if (!meta) continue;
                 if (s.is_skill_capped(meta->skill_line_id)) continue;
+                if (ProfessionTactics::IsAvoided(spell_id)) continue;   // a transmute and the like: not a skill-up recipe
                 const uint16 cur = s.skill_value(meta->skill_line_id);
                 const RecipeColor c = ResolveRecipeColor(spell_id, cur);
                 if (c == RecipeColor::Gray || c == RecipeColor::Unknown) continue;

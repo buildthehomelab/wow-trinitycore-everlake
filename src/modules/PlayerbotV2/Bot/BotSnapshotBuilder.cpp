@@ -8128,6 +8128,8 @@ std::shared_ptr<BotSnapshot const> BotSnapshotBuilder::Build(Player* p, BotAI* b
     CompanionQuest::BuildState(const_cast<Player*>(p), bot_ai, *snap);
     // ---- Quest tactics (kill first / weaken then use an item) and the escort the bot walks with ----
     QuestTactics::BuildState(const_cast<Player*>(p), bot_ai, *snap);
+    // ---- Profession plan (recipe to craft for skill, vendor reagents, trainer trip) ----
+    ProfessionTactics::BuildState(const_cast<Player*>(p), bot_ai, *snap);
 
     // ---- World-quest discovery index ----
     // Modern WoW (Legion+) tags repeatable end-game quests with
@@ -8914,8 +8916,24 @@ std::shared_ptr<BotSnapshot const> BotSnapshotBuilder::Build(Player* p, BotAI* b
             {
                 if (!go) continue;
                 const uint8 t = uint8(go->GetGoType());
+                // Classic herbs and veins are chests locked by Herbalism / Mining (the 30y scan's gather_skill): kept too, or
+                // the long-range seek (idle:wander_to_node) never saw one on this realm.
+                uint16 ext_skill = 0, ext_req = 0;
+                if (t == GAMEOBJECT_TYPE_CHEST)
+                    if (LockEntry const* lock = sLockStore.LookupEntry(go->GetGOInfo()->GetLockId()))
+                        for (uint8 li = 0; li < MAX_LOCK_CASE; ++li)
+                        {
+                            if (lock->Type[li] != LOCK_KEY_SKILL) continue;
+                            SkillType const sk = SkillByLockType(LockType(lock->Index[li]));
+                            if (sk != SKILL_HERBALISM && sk != SKILL_MINING) continue;
+                            if (!p->HasSkill(sk)) break;   // a vein for a bot without Mining is no node
+                            ext_skill = uint16(sk);
+                            ext_req   = lock->Skill[li];
+                            break;
+                        }
                 if (t != GAMEOBJECT_TYPE_GATHERING_NODE &&
-                    t != GAMEOBJECT_TYPE_FISHINGHOLE) continue;
+                    t != GAMEOBJECT_TYPE_FISHINGHOLE && ext_skill == 0) continue;
+                if (ext_skill != 0 && !(go->isSpawned() && go->getLootState() == GO_READY)) continue;
                 if (ext_seen.count(go->GetGUID())) continue;
                 const float dx = go->GetPositionX() - p->GetPositionX();
                 const float dy = go->GetPositionY() - p->GetPositionY();
@@ -8934,6 +8952,18 @@ std::shared_ptr<BotSnapshot const> BotSnapshotBuilder::Build(Player* p, BotAI* b
                 n.x = go->GetPositionX();
                 n.y = go->GetPositionY();
                 n.z = go->GetPositionZ();
+                if (n.go_type == GAMEOBJECT_TYPE_CHEST)
+                    if (LockEntry const* lock = sLockStore.LookupEntry(go->GetGOInfo()->GetLockId()))
+                        for (uint8 li = 0; li < MAX_LOCK_CASE; ++li)
+                        {
+                            if (lock->Type[li] != LOCK_KEY_SKILL) continue;
+                            SkillType const sk = SkillByLockType(LockType(lock->Index[li]));
+                            if (sk != SKILL_HERBALISM && sk != SKILL_MINING) continue;
+                            n.gather_skill = uint16(sk);
+                            n.gather_req   = lock->Skill[li];
+                            n.gather_ready = true;   // the filter above kept only spawned, ready nodes
+                            break;
+                        }
                 snap->world_objects.nearby_objects.push_back(n);
             }
         }

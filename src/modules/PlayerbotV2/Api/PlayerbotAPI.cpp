@@ -11302,11 +11302,19 @@ Result API::trainer_buy_all_available(ObjectGuid trainer_npc,
     // spell only and the loop continues with the next.
     auto const& spells = trainer->GetSpells();
     bool any_learned = false;
+    // Profession spells (a rank, a recipe) leave the bot its repair and food money: 1g + 20s a level, as the profession plan
+    // (Bot/Profession/ProfessionTactics.cpp) counts it. Class spells are bought whatever is left.
+    uint64 const prof_reserve = 10000ull + uint64(p_->GetLevel()) * 2000ull;
     for (auto const& s : spells)
     {
         if (p_->HasSpell(s.SpellId))
         {
             if (out_already) ++*out_already;
+            continue;
+        }
+        if (s.ReqSkillLine && p_->GetMoney() < uint64(s.MoneyCost) + prof_reserve)
+        {
+            if (out_skipped) ++*out_skipped;
             continue;
         }
         trainer->TeachSpell(npc, p_, s.SpellId);

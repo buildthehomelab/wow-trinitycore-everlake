@@ -1,6 +1,7 @@
 #include "RecipeDifficulty.h"
 #include "DB2Stores.h"
 #include "DB2Structure.h"
+#include "Player.h"
 #include <mutex>
 #include <unordered_map>
 
@@ -25,7 +26,9 @@ void BuildIndex()
         if (!row) continue;
         if (row->Spell <= 0) continue;
         RecipeMeta meta;
-        meta.skill_line_id       = row->SkillLine;
+        // Classic 1.60 lists recipes under child lines ("Classic Tailoring") that level the profession itself: keep the skill
+        // the server raises (Player::UpdateCraftSkill maps the line the same way), or the bot reads a skill it does not have.
+        meta.skill_line_id       = uint16(Player::GetClassicProfessionSkill(row->SkillLine));
         meta.min_skill_line_rank = row->MinSkillLineRank;
         meta.trivial_low         = row->TrivialSkillLineRankLow;
         meta.trivial_high        = row->TrivialSkillLineRankHigh;
@@ -64,16 +67,14 @@ RecipeColor ResolveRecipeColor(uint32 spell_id, uint16 current_skill)
     const int16 skill = int16(current_skill);
     if (skill < m->min_skill_line_rank)
         return RecipeColor::Unknown;       // not yet learnable
+    // The server's own bands (Player::UpdateCraftSkill / SkillGainChance): orange below trivial_low, yellow up to the middle of
+    // trivial_low and trivial_high, green up to trivial_high, gray from trivial_high on (no skill-up: the old 25-rank "green"
+    // window past it burnt reagents for nothing).
     if (skill < m->trivial_low)
         return RecipeColor::Orange;
-    if (skill < m->trivial_high)
+    if (skill < (m->trivial_low + m->trivial_high) / 2)
         return RecipeColor::Yellow;
-
-    // TC doesn't carry an explicit "green range". The classic convention is
-    // ~25 ranks above trivial_high before crossing to gray. We mirror that
-    // so the skilling rule still picks up green recipes for a small window.
-    constexpr int16 kGreenWindow = 25;
-    if (skill < int16(m->trivial_high + kGreenWindow))
+    if (skill < m->trivial_high)
         return RecipeColor::Green;
     return RecipeColor::Gray;
 }

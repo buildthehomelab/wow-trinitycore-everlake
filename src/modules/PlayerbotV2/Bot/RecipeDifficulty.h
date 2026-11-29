@@ -35,9 +35,9 @@ RecipeMeta const* FindRecipeMeta(uint32 spell_id);
 // thresholds in SkillLineAbility.dbc work like:
 //   skill < min_skill_line_rank      → Unknown (recipe not yet learnable)
 //   skill < trivial_low              → Orange  (between min and trivial_low)
-//   skill < trivial_high             → Yellow  (low cap of trivial range)
-//   skill < trivial_high + diff      → Green   (rough — TC uses ~25-rank window)
-//   skill >= trivial_high            → Gray    (no skill-up)
+//   skill < (low + high) / 2         → Yellow
+//   skill < trivial_high             → Green
+//   skill >= trivial_high            → Gray    (no skill-up; the server's SkillGainChance bands)
 // When trivial_low == trivial_high == 0 (degenerate envelope — typical for
 // non-skill-up recipes like Glyph patterns or unauthored max-level recipes),
 // returns Gray so skill-up rules skip it (a recipe with no envelope can never

@@ -119,6 +119,9 @@ void FillEverything(BotSnapshot& s)
     s.quest_tactics.kill_first.push_back(1);
     s.quest_tactics.use_at_hp.push_back({});
     s.quest_tactics.escort_valid = true;
+    s.profession_plan.crafts.push_back({});
+    s.profession_plan.buys.push_back({});
+    s.profession_plan.trip_valid = true;
 
     s.gossip.gossip_npc = s.guid;
     s.gossip.gossip_options.push_back({});
@@ -269,6 +272,9 @@ bool VerifyResetClearsAll()
     PB_RESET_CHECK(s.quest_tactics.kill_first.empty(), "quest_tactics.kill_first");
     PB_RESET_CHECK(s.quest_tactics.use_at_hp.empty(), "quest_tactics.use_at_hp");
     PB_RESET_CHECK(!s.quest_tactics.escort_valid, "quest_tactics.escort_valid");
+    PB_RESET_CHECK(s.profession_plan.crafts.empty(), "profession_plan.crafts");
+    PB_RESET_CHECK(s.profession_plan.buys.empty(), "profession_plan.buys");
+    PB_RESET_CHECK(!s.profession_plan.trip_valid, "profession_plan.trip_valid");
     PB_RESET_CHECK(s.quest_log.quests_index.empty(), "quest_log.quests_index");
     PB_RESET_CHECK(s.quest_log.current_objective.credit_alias_entries.empty(),
                    "quest_log.current_objective.credit_alias_entries");
