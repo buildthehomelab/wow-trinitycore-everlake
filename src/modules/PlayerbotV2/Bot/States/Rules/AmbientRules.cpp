@@ -165,6 +165,7 @@ bool WorldPvpAmbushFire(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView c
 {
     F::LiveWorldPvp const w = F::CurrentWorldPvp();
     uint64 const now_s = uint64(GameTime::GetGameTime());
+    uint32 const zone_pct = ::Playerbot::PvpZoneTactics::AttackPct(s.zone_id());   // the contested zones' own chance
     float bx, by, bz;
     s.position(bx, by, bz);
     NearbyUnit const* best = nullptr;
@@ -178,7 +179,7 @@ bool WorldPvpAmbushFire(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView c
         if (ai.start_attack_recently_refused(u.guid.GetCounter(), now_ms)) return;
         float const d = std::hypot(u.x - bx, u.y - by);
         if (d >= best_d || std::fabs(u.z - bz) > 12.0f) return;
-        if (!F::AttackRoll(w.cfg, w.realm, uint64(s.bot_id()), u.guid.GetCounter(), now_s)) return;
+        if (!F::AttackRollZone(w.cfg, w.realm, zone_pct, uint64(s.bot_id()), u.guid.GetCounter(), now_s)) return;
         best = &u;
         best_d = d;
     };
@@ -2410,27 +2411,149 @@ bool WorldEventLingerGate(BotSnapshotView const& s, BotAI&, GroupSnapshotView co
     return std::hypot(we.x - bx, we.y - by) <= std::max(150.0f, we.radius * 3.0f) && std::fabs(we.z - bz) < 40.0f;
 }
 
+// The last yards into a site and then a stroll about it every half minute or so, a few yards at a time (world events, PvP hotspots).
+// key_id tells the sites apart in the stroll's try key.
+static void LingerAtSite(BotSnapshotView const& s, BotAI& ai, BotIntentEmitter& emit, float x, float y, float z, float radius,
+                         uint64 key_id, uint32 now_ms)
+{
+    float bx, by, bz; s.position(bx, by, bz);
+    float const d = std::hypot(x - bx, y - by);
+    if (d > radius)
+    {
+        emit.move_to(x, y, z, /*run*/ d > 30.0f);
+        return;
+    }
+    // One try key per 30 s slot: the action lockout itself is minutes long. The bot's own height: the path snaps it to the ground of
+    // a sloped site.
+    uint64 const key = (uint64(1) << 40) | (uint64(now_ms / 30000u) << 16) | (key_id & 0xFFFFu);
+    if (ai.action_recently_tried(BotAI::ActionKind::WanderToNode, key, now_ms))
+        return;
+    float const ang = float(urand(0, 359)) * float(M_PI) / 180.0f;
+    float const r = float(urand(0, uint32(radius * 0.6f)));
+    emit.move_to(x + std::cos(ang) * r, y + std::sin(ang) * r, bz, /*run*/ false);
+    ai.note_action_retry(BotAI::ActionKind::WanderToNode, key, now_ms);
+}
+
 bool WorldEventLingerFire(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView const&, BotIntentEmitter& emit, uint32 now_ms)
 {
     auto const& we = s.raw().world_event;
-    float bx, by, bz; s.position(bx, by, bz);
-    float const d = std::hypot(we.x - bx, we.y - by);
     ai.set_last_rule_fired("idle:world_event_linger");
-    if (d > we.radius)
-    {
-        emit.move_to(we.x, we.y, we.z, /*run*/ d > 30.0f);
-        return true;
-    }
-    // A stroll every half minute or so to a spot within the inner part of the site (one try key per 30 s slot: the action
-    // lockout itself is minutes long). The bot's own height: the path snaps it to the ground of a sloped site.
-    uint64 const key = (uint64(1) << 40) | (uint64(now_ms / 30000u) << 16) | we.event_id;
-    if (ai.action_recently_tried(BotAI::ActionKind::WanderToNode, key, now_ms))
-        return true;
-    float const ang = float(urand(0, 359)) * float(M_PI) / 180.0f;
-    float const r = float(urand(0, uint32(we.radius * 0.6f)));
-    emit.move_to(we.x + std::cos(ang) * r, we.y + std::sin(ang) * r, bz, /*run*/ false);
-    ai.note_action_retry(BotAI::ActionKind::WanderToNode, key, now_ms);
+    LingerAtSite(s, ai, emit, we.x, we.y, we.z, we.radius, we.event_id, now_ms);
     return true;
+}
+
+// ---------- idle:pvp_hotspot_linger ----------
+// A hunter (Fleet/WorldPvp.h) raiding a PvP hotspot of its zone (Bot/World/PvpZoneTactics.h: Tarren Mill, Southshore, Grom'gol,
+// Nesingwary's camp...) walks the last yards in and strolls about it; idle:world_pvp_ambush (above) does the fighting there. As the
+// world event linger: hurt or out of mana it rests first, on the way the travel pipeline brings it.
+bool PvpHotspotLingerGate(BotSnapshotView const& s, BotAI&, GroupSnapshotView const&, uint32)
+{
+    auto const& pz = s.raw().pvp_zone;
+    if (!pz.hot_valid || !s.is_alive() || s.in_combat() || s.map_id() != pz.hot_map) return false;
+    if (!pz.hot_arrived && s.raw().quest_log.objective_is_relocation) return false;
+    if (s.hp_pct() < 70) return false;
+    if (s.max_power(0 /*POWER_MANA*/) > 0 && s.power_pct(0) < 50) return false;
+    float bx, by, bz; s.position(bx, by, bz);
+    return std::hypot(pz.hot_x - bx, pz.hot_y - by) <= std::max(150.0f, pz.hot_radius * 3.0f) && std::fabs(pz.hot_z - bz) < 40.0f;
+}
+
+bool PvpHotspotLingerFire(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView const&, BotIntentEmitter& emit, uint32 now_ms)
+{
+    auto const& pz = s.raw().pvp_zone;
+    ai.set_last_rule_fired("idle:pvp_hotspot_linger");
+    // There: on foot, or idle:world_pvp_ambush (no mounted bot) never starts a fight.
+    if (pz.hot_arrived && s.is_mounted())
+        return emit.dismount();
+    LingerAtSite(s, ai, emit, pz.hot_x, pz.hot_y, pz.hot_z, pz.hot_radius, 0x8000u | pz.hot_id, now_ms);
+    return true;
+}
+
+// ---------- idle:pvp_zone_defend ----------
+// A free world bot standing in a town of its own faction (a pvp zone tactic `defend` row: Southshore, Tarren Mill, Grom'gol, Refuge
+// Pointe, Hammerfall, Aerie Peak, Revantusk, Kargath...) attacks an enemy player in the town who is fighting one of its own: a guard,
+// a quest giver, a player. As a player who sees the town raided. A target the server refuses (not attackable: a sanctuary, an
+// unflagged player on a normal realm) is left alone for a while.
+static NearbyUnit const* TownRaider(BotSnapshotView const& s, BotAI& ai, uint32 now_ms)
+{
+    auto const& pz = s.raw().pvp_zone;
+    float bx, by, bz; s.position(bx, by, bz);
+    NearbyUnit const* best = nullptr;
+    float best_d = 45.0f;
+    for (auto const& u : s.nearby_enemies())
+    {
+        if (!u.is_player || u.hp <= 0 || u.untargetable || !u.in_los || u.victim.IsEmpty()) continue;
+        if (std::hypot(u.x - pz.def_x, u.y - pz.def_y) > pz.def_radius + 10.0f) continue;
+        if (uint32(u.level) > uint32(s.level()) + 10) continue;   // far over the bot: it would only feed the raider
+        bool fights_ours = u.victim == s.raw().guid;
+        for (auto const& f : s.nearby_friends())
+            if (!fights_ours && f.guid == u.victim)
+                fights_ours = true;
+        if (!fights_ours) continue;
+        if (ai.start_attack_recently_refused(u.guid.GetCounter(), now_ms)) continue;
+        float const d = std::hypot(u.x - bx, u.y - by);
+        if (d >= best_d || std::fabs(u.z - bz) > 15.0f) continue;
+        best = &u;
+        best_d = d;
+    }
+    return best;
+}
+
+bool PvpZoneDefendGate(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView const&, uint32 now_ms)
+{
+    if (!s.raw().pvp_zone.def_valid || s.in_combat() || s.is_casting() || !FreeWorldBotForPvp(s)) return false;
+    if (s.hp_pct() < 50) return false;
+    return TownRaider(s, ai, now_ms) != nullptr;
+}
+
+bool PvpZoneDefendFire(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView const&, BotIntentEmitter& emit, uint32 now_ms)
+{
+    NearbyUnit const* raider = TownRaider(s, ai, now_ms);
+    if (!raider || !emit.start_attack(raider->guid)) return false;
+    ai.set_last_rule_fired("idle:pvp_zone_defend");
+    TC_LOG_INFO("playerbot.v2", "[pvp_zone] {} lvl={} defends its town in zone {} against {} lvl={}", s.name(), uint32(s.level()),
+                s.zone_id(), raider->guid.GetCounter(), uint32(raider->level));
+    return true;
+}
+
+// ---------- idle:silithyst ----------
+// Silithus (the outdoor PvP script outdoorpvp_si, Bot/World/PvpZoneTactics.h): a bot carrying Silithyst takes it to its team's
+// turn-in and steps into the area trigger there (the client's area trigger packet: the script counts it, gives the quest credit and
+// at 200 the zone-wide Cenarion Favor); a gatherer walks to a geyser (or a mound a carrier dropped) and uses it, or walks on to the
+// next geyser spawn. Combat is the fight's own: carrying Silithyst flags the bot, enemies come for it.
+bool SilithystGate(BotSnapshotView const& s, BotAI&, GroupSnapshotView const&, uint32)
+{
+    auto const& pz = s.raw().pvp_zone;
+    if (!pz.sil_carrying && !(pz.sil_gatherer && (!pz.sil_go.IsEmpty() || pz.sil_seek))) return false;
+    if (!FreeWorldBotForPvp(s) || s.in_combat() || s.is_casting()) return false;
+    return s.hp_pct() >= (pz.sil_carrying ? 40 : 60);
+}
+
+bool SilithystFire(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView const&, BotIntentEmitter& emit, uint32 now_ms)
+{
+    auto const& pz = s.raw().pvp_zone;
+    float bx, by, bz; s.position(bx, by, bz);
+    ai.set_last_rule_fired("idle:silithyst");
+    if (pz.sil_carrying)
+    {
+        float const d = std::hypot(pz.sil_tx - bx, pz.sil_ty - by);
+        // Well inside the trigger (the server checks the bot stands in it, in 3D for a sphere): the packet. Short of that, walk on to
+        // its very centre, so a small trigger or one whose centre sits above the ground is still reached.
+        if (d <= std::max(1.0f, std::min(6.0f, pz.sil_tr - 1.5f)))
+            return emit.enter_area_trigger(pz.sil_trigger);
+        if (d <= 40.0f)
+            return emit.move_to(pz.sil_tx, pz.sil_ty, pz.sil_tz, /*run*/ true);
+        return States::ChunkedWalkToward(s, ai, emit, pz.sil_tx, pz.sil_ty, pz.sil_tz, "idle:silithyst", now_ms);
+    }
+    if (!pz.sil_go.IsEmpty())
+    {
+        float const d = std::hypot(pz.sil_gx - bx, pz.sil_gy - by);
+        if (d > 4.0f)
+            return emit.move_to(pz.sil_gx, pz.sil_gy, pz.sil_gz, /*run*/ true);
+        if (s.is_mounted())
+            return emit.dismount();
+        return emit.use_game_object(pz.sil_go);
+    }
+    return States::ChunkedWalkToward(s, ai, emit, pz.sil_sx, pz.sil_sy, pz.sil_sz, "idle:silithyst", now_ms);
 }
 
 } // anonymous namespace
@@ -2443,6 +2566,33 @@ void RegisterAmbientRules(IdleRuleRegistry& r)
         rule.priority = 699;
         rule.gate     = &WorldEventLingerGate;
         rule.fire     = &WorldEventLingerFire;
+        r.register_rule(std::move(rule));
+    }
+    {
+        IdleRule rule;
+        rule.name     = "idle:pvp_hotspot_linger";
+        rule.priority = 698;   // just under the world event linger (699)
+        rule.gate     = &PvpHotspotLingerGate;
+        rule.fire     = &PvpHotspotLingerFire;
+        r.register_rule(std::move(rule));
+    }
+    {
+        IdleRule rule;
+        rule.name     = "idle:pvp_zone_defend";
+        // Under the defence of a groupmate (705) and the hunt (704) and the callout (703): a town raid is a fight close by.
+        rule.priority = 702;
+        rule.min_interval_ms = 1000;
+        rule.gate     = &PvpZoneDefendGate;
+        rule.fire     = &PvpZoneDefendFire;
+        r.register_rule(std::move(rule));
+    }
+    {
+        IdleRule rule;
+        rule.name     = "idle:silithyst";
+        rule.priority = 697;   // under the PvP fights and the visits; over the quests and the grind
+        rule.min_interval_ms = 1000;
+        rule.gate     = &SilithystGate;
+        rule.fire     = &SilithystFire;
         r.register_rule(std::move(rule));
     }
     {

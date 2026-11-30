@@ -96,6 +96,17 @@ namespace Playerbot::V2::Fleet
         return PvpRoll(bot, enemy * 1000003ull + now_s / window) < AttackPct(c, r);
     }
 
+    // The same roll with the zone's own chance (a pvp zone tactic attack_pct row, Bot/World/PvpZoneTactics.h); zone_pct 0 = the
+    // realm's AttackPct. On a free-for-all realm the higher of the two.
+    inline bool AttackRollZone(WorldPvpCfg const& c, RealmPvp r, uint32_t zone_pct, uint64_t bot, uint64_t enemy, uint64_t now_s)
+    {
+        uint64_t const window = uint64_t(c.roll_minutes ? c.roll_minutes : 1u) * 60u;
+        uint32_t pct = AttackPct(c, r);
+        if (zone_pct && (r != RealmPvp::Ffa || zone_pct > pct))
+            pct = zone_pct;
+        return PvpRoll(bot, enemy * 1000003ull + now_s / window) < pct;
+    }
+
     inline bool LevelOk(WorldPvpCfg const& c, uint32_t bot_level, uint32_t enemy_level)
     {
         return enemy_level + c.levels_below >= bot_level && enemy_level <= bot_level + c.levels_above;

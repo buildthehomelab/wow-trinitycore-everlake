@@ -71,6 +71,7 @@
 #include "Bot/Auction/AuctionTactics.h"
 #include "Fleet/QueueTactics.h"
 #include "Bot/World/WorldEventTactics.h"
+#include "Bot/World/PvpZoneTactics.h"
 #include "Api/BotLanguage.h"
 #include "Chat.h"
 #include "Bot/BotIntent.h"
@@ -952,6 +953,8 @@ void Module::Init()
     V2::Fleet::QueueTactics::Load();
     // World event visits and Call to Arms (shared DB, migration 0072).
     WorldEventTactics::Load();
+    // World PvP zone tactics (shared DB, migration 0085).
+    PvpZoneTactics::Load();
     // Which language each player reads the bots' replies in (Api/BotLanguage.h).
     BotLanguage::Load();
 

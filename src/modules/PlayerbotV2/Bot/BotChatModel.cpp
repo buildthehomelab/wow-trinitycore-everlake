@@ -8,6 +8,7 @@
 #include "BotIntent.h"
 #include "BotPlaceNotes.h"
 #include "Quest/QuestTactics.h"
+#include "World/PvpZoneTactics.h"
 #include "../Services.h"
 #include "../Threading/IntentQueue.h"
 #include "../Util/ConfigReader.h"
@@ -272,6 +273,9 @@ std::string BuildFacts(Player* bot, V2::ConversationContext const& ctx, BotChatM
                         p += " About your quest \"" + q->GetLogTitle() + "\": " + note;
                         ++said;
                     }
+        // What a player knows about fighting in the bot's zone (pvp zone tactic `note` rows, Bot/World/PvpZoneTactics.h).
+        if (std::string const note = PvpZoneTactics::NoteFor(bot->GetZoneId()); !note.empty())
+            p += " About world PvP here: " + note;
     }
     if (!ctx.guild_name.empty())
         p += " Your guild is <" + ctx.guild_name + ">.";

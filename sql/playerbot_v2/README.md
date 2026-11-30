@@ -46,6 +46,7 @@ Applied in ascending numeric order; each file records itself in
   - `0082_shapers_terrace_route_not_through_the_titanic_door.sql` [0070] — (shared DB) Shaper's Terrace route without the walk through the locked Titanic Door
   - `0083_alcaz_prison_route_as_live_clears_it.sql` [0071] — (shared DB) Alcaz Prison route in live's kill order, through the doors the rogue picks
 - `0084_bot_text_tavern_line.sql` — (shared DB) Karrz's reworded tavern line ("more people should hit the tavern") on our 9003 row
+- `0085_pvp_zone_tactics.sql` — (shared DB) `playerbot_v2_pvp_zone_tactic`: the bots' world PvP zones (attack chance per contested zone, hunter raids on enemy towns and shared quest camps, town defence, Silithyst gathering and turn-in in Silithus, zone notes for the chat model; Bot/World/PvpZoneTactics.h)
 - `9003_bot_text_pools.sql` — (shared DB) the say / party / guild chat lines that were hard-coded, moved into the text table (Karrz's 0067)
 
 ## Discipline

@@ -9352,6 +9352,8 @@ std::shared_ptr<BotSnapshot const> BotSnapshotBuilder::Build(Player* p, BotAI* b
     ProfessionTactics::BuildState(const_cast<Player*>(p), bot_ai, *snap);
     // ---- World event visit (a share of the free bots go to the Faire, the festivals) ----
     WorldEventTactics::BuildState(const_cast<Player*>(p), bot_ai, *snap);
+    // ---- World PvP zones (hotspot raids, town defence, Silithyst) ----
+    PvpZoneTactics::BuildState(const_cast<Player*>(p), bot_ai, *snap);
 
     // ---- World-quest discovery index ----
     // Modern WoW (Legion+) tags repeatable end-game quests with

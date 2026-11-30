@@ -17,6 +17,7 @@
 #include "Quest/QuestTactics.h"     // QuestTacticState (quest_tactics)
 #include "Profession/ProfessionTactics.h"   // ProfessionPlanState (profession_plan)
 #include "World/WorldEventTactics.h"   // WorldEventVisitState (world_event)
+#include "World/PvpZoneTactics.h"      // PvpZoneState (pvp_zone)
 #include <algorithm>
 #include <array>
 #include <string>
@@ -3038,6 +3039,9 @@ struct BotSnapshot
     ProfessionPlanState profession_plan{};
     // A world event the bot is visiting (Darkmoon Faire, Lunar Festival...). Built by WorldEventTactics::BuildState.
     WorldEventVisitState world_event{};
+    // The world PvP zone tactics of the bot: a hotspot visit, the friendly town it stands in, Silithyst gathering. Built by
+    // PvpZoneTactics::BuildState (Bot/World/PvpZoneTactics.h).
+    PvpZoneState pvp_zone{};
 
     // Open-gossip snapshot. When the bot has emitted interact_with_npc and
     // the server has populated PlayerTalkClass with a menu, the builder
@@ -3260,6 +3264,7 @@ struct BotSnapshot
         quest_tactics.reset();
         profession_plan.reset();
         world_event.reset();
+        pvp_zone.reset();
         gossip.reset();
         quest_discovery.reset();
         loot.reset();

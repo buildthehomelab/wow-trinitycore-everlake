@@ -94,6 +94,7 @@
 #include "Bot/Auction/AuctionTactics.h"
 #include "Fleet/QueueTactics.h"
 #include "Bot/World/WorldEventTactics.h"
+#include "Bot/World/PvpZoneTactics.h"
 #include "Api/BotLanguage.h"
 #include "Bot/BotRng.h"
 #include "Session/BotSessionMgr.h"
@@ -3449,6 +3450,8 @@ public:
         handler->PSendSysMessage("queue tactics: %u loaded", uint32(Playerbot::V2::Fleet::QueueTactics::Count()));
         Playerbot::WorldEventTactics::Load();
         handler->PSendSysMessage("world event tactics: %u loaded", uint32(Playerbot::WorldEventTactics::Count()));
+        Playerbot::PvpZoneTactics::Load();
+        handler->PSendSysMessage("pvp zone tactics: %u loaded", uint32(Playerbot::PvpZoneTactics::Count()));
         handler->PSendSysMessage("%s", Playerbot::Services::Config().effective_summary().c_str());
         return true;
     }
