@@ -1,0 +1,192 @@
+-- Migration: 0087_outdoor_elite_tactics
+-- Date:    2026-11-30
+-- Purpose: How the world bots treat the elites of the open world, kept in the shared DB so it can be changed without a rebuild
+--          (`.playerbot reload`). Bot/World/OutdoorEliteTactics.h loads the table. A free world bot never opens on an elite by
+--          itself (Bot/ShareMobs.h); this is what a player does about them.
+--
+--          playerbot_v2_outdoor_elite_tactic
+--            entry     the creature entry (wanderer and group rows; found by its open-world spawns). 0 for an area
+--            kind      area      an elite camp or ruin: within `radius` yards of (map, x, y) a bot alone under level `level_min`
+--                                keeps out (it leaves and drops its quest objectives in there). A bot in a group goes in
+--                      wanderer  a roaming elite: a bot alone under level `level_min` it comes within `radius` yards of steps out of
+--                                its way (idle:outdoor_elite_dodge)
+--                      group     a named elite a few players kill together: `share` percent of the free world bots of [level_min,
+--                                level_max] within `value` yards (600 when 0) go and wait `radius` yards from it for up to
+--                                `linger_min` minutes. Once `size` of them are there they pull it together; while they are fewer one
+--                                says `note` in General ({need} = how many are still wanted) at most every 10 minutes. A real player
+--                                within 60 yards of it, or fighting it, keeps the pull his: the bots help him once he fights it.
+--                                A group elite inside an area the bot is under the level for is not one it goes to (the Hexx row
+--                                is for 57+, the level of Jintha'Alor). The bots that come for a roaming elite (Hogger) do not step
+--                                away from it
+--            enabled   0 = leave the row out without deleting it
+--            comment   for people reading the table
+--
+--          Rows here, from the PTR world (2026-11-30): the areas are the clusters of hostile elite spawns on the two continents
+--          (the 90th-percentile spread of the cluster + 25 yards; level_min = the cluster's top level + 5, at most 61 = every bot);
+--          the wanderers are the elites that walk a route or roam; the group rows are the elites of group quests (the classic ones
+--          and the Forever missions) and Hogger.
+-- Reverts: yes (DROP TABLE {SHARED}.playerbot_v2_outdoor_elite_tactic).
+
+-- @target: shared
+
+CREATE TABLE IF NOT EXISTS {SHARED}.playerbot_v2_outdoor_elite_tactic (
+    id          INT UNSIGNED      NOT NULL AUTO_INCREMENT,
+    entry       INT UNSIGNED      NOT NULL DEFAULT 0,
+    kind        VARCHAR(16)       NOT NULL,
+    map         INT UNSIGNED      NOT NULL DEFAULT 0,
+    x           FLOAT             NOT NULL DEFAULT 0,
+    y           FLOAT             NOT NULL DEFAULT 0,
+    z           FLOAT             NOT NULL DEFAULT 0,
+    radius      FLOAT             NOT NULL DEFAULT 40,
+    share       TINYINT UNSIGNED  NOT NULL DEFAULT 0,
+    level_min   TINYINT UNSIGNED  NOT NULL DEFAULT 1,
+    level_max   TINYINT UNSIGNED  NOT NULL DEFAULT 60,
+    linger_min  SMALLINT UNSIGNED NOT NULL DEFAULT 20,
+    size        TINYINT UNSIGNED  NOT NULL DEFAULT 3,
+    value       INT UNSIGNED      NOT NULL DEFAULT 0,
+    note        VARCHAR(255)      NOT NULL DEFAULT '',
+    enabled     TINYINT UNSIGNED  NOT NULL DEFAULT 1,
+    comment     VARCHAR(255)      NOT NULL DEFAULT '',
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_kind_entry_site (kind, entry, map, x, y)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+INSERT IGNORE INTO {SHARED}.playerbot_v2_outdoor_elite_tactic
+    (entry, kind, map, x, y, z, radius, share, level_min, level_max, linger_min, size, value, note, comment) VALUES
+(0, 'area', 0, -12385.0, -1011.0, 21.0, 177, 0, 52, 60, 20, 3, 0, '', 'Mosh''Ogg Warmonger, Mosh''Ogg Shaman (L41-47, 42 elites)'),
+(0, 'area', 0, -12204.0, 645.0, -66.0, 173, 0, 42, 60, 20, 3, 0, '', 'Saltscale Warrior, Saltscale Oracle (L35-37, 19 elites)'),
+(0, 'area', 0, -12005.0, -2575.0, -9.0, 308, 0, 61, 60, 20, 3, 0, '', 'Felguard Elite, Manahound (L60-62, 76 elites)'),
+(0, 'area', 0, -11911.0, -1064.0, 78.0, 146, 0, 61, 60, 20, 3, 0, '', 'Gurubashi Warrior, Hakkari Oracle (L54-57, 29 elites)'),
+(0, 'area', 0, -11825.0, -3194.0, -27.0, 87, 0, 61, 60, 20, 3, 0, '', 'Felguard Elite, Manahound (L60-61, 26 elites)'),
+(0, 'area', 0, -11293.0, 1566.0, 32.0, 119, 0, 25, 60, 20, 3, 0, '', 'Skeletal Miner, Undead Excavator (L15-20, 88 elites)'),
+(0, 'area', 0, -10301.0, -3999.0, -86.0, 126, 0, 53, 60, 20, 3, 0, '', 'Mummified Atal''ai, Enthralled Atal''ai (L45-48, 57 elites)'),
+(0, 'area', 0, -9851.0, -1399.0, 38.0, 167, 0, 17, 60, 20, 3, 0, '', 'Elmpaw (L12-12, 15 elites)'),
+(0, 'area', 0, -9374.0, -3022.0, 140.0, 148, 0, 31, 60, 20, 3, 0, '', 'Blackrock Sentry, Blackrock Shadowcaster (L20-26, 81 elites)'),
+(0, 'area', 0, -8846.0, -1079.0, 76.0, 129, 0, 17, 60, 20, 3, 0, '', 'Elmpaw (L12-12, 15 elites)'),
+(0, 'area', 0, -8296.0, -1206.0, 168.0, 146, 0, 61, 60, 20, 3, 0, '', 'Flamescale Dragonspawn, Flamescale Wyrmkin (L56-58, 31 elites)'),
+(0, 'area', 0, -8090.0, -2957.0, 134.0, 94, 0, 59, 60, 20, 3, 0, '', 'Black Dragonspawn, Black Wyrmkin (L50-54, 12 elites)'),
+(0, 'area', 0, -7979.0, -1325.0, 133.0, 68, 0, 61, 60, 20, 3, 0, '', 'Flamescale Dragonspawn, Flamescale Wyrmkin (L56-58, 10 elites)'),
+(0, 'area', 0, -7942.0, -909.0, 132.0, 141, 0, 61, 60, 20, 3, 0, '', 'Flamescale Dragonspawn, Flamescale Wyrmkin (L56-60, 16 elites)'),
+(0, 'area', 0, -7761.0, -2873.0, 134.0, 93, 0, 59, 60, 20, 3, 0, '', 'Black Dragonspawn, Black Wyrmkin (L52-54, 13 elites)'),
+(0, 'area', 0, -7577.0, -1261.0, 269.0, 110, 0, 60, 60, 20, 3, 0, '', 'Scarshield Sentry, Scarshield Grunt (L50-55, 22 elites)'),
+(0, 'area', 0, -7568.0, -2752.0, 137.0, 100, 0, 59, 60, 20, 3, 0, '', 'Black Dragonspawn, Black Wyrmkin (L50-54, 10 elites)'),
+(0, 'area', 0, -7339.0, -939.0, 171.0, 190, 0, 57, 60, 20, 3, 0, '', 'Anvilrage Overseer, Anvilrage Warden (L48-52, 41 elites)'),
+(0, 'area', 0, -6755.0, -4101.0, 265.0, 131, 0, 50, 60, 20, 3, 0, '', 'Scorched Guardian (L43-45, 12 elites)'),
+(0, 'area', 0, -6663.0, -772.0, 244.0, 150, 0, 55, 60, 20, 3, 0, '', 'Twilight Fire Guard, Twilight Dark Shaman (L47-50, 32 elites)'),
+(0, 'area', 0, -6485.0, -936.0, 331.0, 115, 0, 56, 60, 20, 3, 0, '', 'Twilight Geomancer, Twilight Fire Guard (L48-51, 16 elites)'),
+(0, 'area', 0, -6136.0, -3050.0, 232.0, 202, 0, 43, 60, 20, 3, 0, '', 'Shadowforge Digger, Shadowforge Surveyor (L35-38, 154 elites)'),
+(0, 'area', 0, -5043.0, 789.0, 256.0, 192, 0, 31, 60, 20, 3, 0, '', 'Irradiated Invader, Caverndeep Looter (L24-26, 15 elites)'),
+(0, 'area', 0, -4901.0, -3975.0, 307.0, 254, 0, 27, 60, 20, 3, 0, '', 'Mo''grosh Enforcer, Mo''grosh Ogre (L18-22, 164 elites)'),
+(0, 'area', 0, -3850.0, -3960.0, 154.0, 327, 0, 61, 60, 20, 3, 0, '', 'Scalebane Royal Guard, Wyrmkin Firebrand (L59-62, 39 elites)'),
+(0, 'area', 0, -3444.0, -3518.0, 41.0, 150, 0, 39, 60, 20, 3, 0, '', 'Dragonmaw Infiltrator, Red Dragonspawn (L29-34, and a few L59 dragonspawn: the Dragonmaw are the danger)'),
+(0, 'area', 0, -2870.0, -2928.0, 35.0, 131, 0, 39, 60, 20, 3, 0, '', 'Dark Iron Dwarf, Dark Iron Tunneler (L27-34, 31 elites)'),
+(0, 'area', 0, -2613.0, -2354.0, 83.0, 91, 0, 37, 60, 20, 3, 0, '', 'Dark Iron Tunneler, Dark Iron Saboteur (L27-32, 41 elites)'),
+(0, 'area', 0, -2022.0, -3331.0, 54.0, 145, 0, 40, 60, 20, 3, 0, '', 'Witherbark Goliath (L35-35, 12 elites)'),
+(0, 'area', 0, -1700.0, -1739.0, 72.0, 228, 0, 47, 60, 20, 3, 0, '', 'Syndicate Prowler, Boulderfist Shaman (L35-42, 76 elites)'),
+(0, 'area', 0, -1306.0, 541.0, 51.0, 150, 0, 61, 60, 20, 3, 0, '', 'Cursed Paladin, Writhing Mage (L57-60, 31 elites)'),
+(0, 'area', 0, -428.0, -3996.0, 202.0, 316, 0, 57, 60, 20, 3, 0, '', 'Vilebranch Blood Drinker, Vilebranch Aman''zasi Guard (L45-52, 183 elites)'),
+(0, 'area', 0, 553.0, -308.0, 158.0, 224, 0, 48, 60, 20, 3, 0, '', 'Crushridge Warmonger, Crushridge Mauler (L36-43, 70 elites)'),
+(0, 'area', 0, 759.0, -4042.0, 106.0, 239, 0, 61, 60, 20, 3, 0, '', 'Verdantine Boughguard, Verdantine Oracle (L53-62, 111 elites)'),
+(0, 'area', 0, 1642.0, -4816.0, 87.0, 63, 0, 60, 60, 20, 3, 0, '', 'Scarlet Warder, Scarlet Cleric (L53-55, 11 elites)'),
+(0, 'area', 0, 1671.0, -5398.0, 89.0, 243, 0, 61, 60, 20, 3, 0, '', 'Scarlet Warder, Scarlet Cleric (L53-61, 194 elites)'),
+(0, 'area', 0, 2849.0, -731.0, 146.0, 164, 0, 36, 60, 20, 3, 0, '', 'Scarlet Scout, Scarlet Magician (L29-31, 115 elites)'),
+(0, 'area', 0, 2895.0, -1491.0, 153.0, 174, 0, 61, 60, 20, 3, 0, '', 'Scarlet Paladin, Scarlet Sentinel (L55-61, 83 elites)'),
+(0, 'area', 1, -8232.0, 708.0, -74.0, 139, 0, 61, 60, 20, 3, 0, '', 'Hive''Regal Slavemaker, Hive''Regal Spitfire (L59-62, 25 elites)'),
+(0, 'area', 1, -8159.0, 410.0, -63.0, 221, 0, 61, 60, 20, 3, 0, '', 'Hive''Regal Hive Lord, Hive''Regal Spitfire (L59-61, 41 elites)'),
+(0, 'area', 1, -7999.0, 701.0, -29.0, 128, 0, 61, 60, 20, 3, 0, '', 'Hive''Regal Slavemaker, Hive''Regal Spitfire (L59-61, 10 elites)'),
+(0, 'area', 1, -7777.0, 425.0, -42.0, 314, 0, 61, 60, 20, 3, 0, '', 'Hive''Regal Spitfire, Hive''Regal Slavemaker (L59-61, 60 elites)'),
+(0, 'area', 1, -7670.0, 625.0, -48.0, 101, 0, 61, 60, 20, 3, 0, '', 'Hive''Regal Slavemaker, Hive''Regal Spitfire (L59-61, 11 elites)'),
+(0, 'area', 1, -7593.0, 1735.0, -34.0, 109, 0, 61, 60, 20, 3, 0, '', 'Hive''Zora Reaver, Hive''Zora Waywatcher (L58-60, 15 elites)'),
+(0, 'area', 1, -7442.0, 1348.0, -84.0, 124, 0, 61, 60, 20, 3, 0, '', 'Hive''Zora Reaver, Hive''Zora Hive Sister (L58-60, 15 elites)'),
+(0, 'area', 1, -7404.0, 1663.0, -55.0, 241, 0, 61, 60, 20, 3, 0, '', 'Hive''Zora Reaver, Hive''Zora Hive Sister (L58-60, 42 elites)'),
+(0, 'area', 1, -7204.0, -3003.0, 11.0, 90, 0, 49, 60, 20, 3, 0, '', 'Sandfury Firecaller, Sandfury Hideskinner (L42-44, 43 elites)'),
+(0, 'area', 1, -7069.0, 769.0, 8.0, 258, 0, 61, 60, 20, 3, 0, '', 'Hive''Ashi Swarmer, Hive''Ashi Stinger (L57-63, 38 elites)'),
+(0, 'area', 1, -6985.0, -2812.0, 10.0, 177, 0, 51, 60, 20, 3, 0, '', 'Sandfury Hideskinner, Sandfury Axe Thrower (L42-46, 65 elites)'),
+(0, 'area', 1, -6928.0, -3148.0, 13.0, 104, 0, 49, 60, 20, 3, 0, '', 'Sandfury Hideskinner, Sandfury Axe Thrower (L42-44, 18 elites)'),
+(0, 'area', 1, -6460.0, 993.0, -19.0, 283, 0, 61, 60, 20, 3, 0, '', 'Hive''Ashi Swarmer, Hive''Ashi Defender (L57-59, 85 elites)'),
+(0, 'area', 1, -6011.0, 3394.0, 47.0, 153, 0, 61, 60, 20, 3, 0, '', 'Chimaerok Devourer, Arcane Chimaerok (L60-62, 13 elites)'),
+(0, 'area', 1, -4559.0, -2222.0, 88.0, 312, 0, 47, 60, 20, 3, 0, '', 'Razorfen Battleguard, Razorfen Thornweaver (L33-42, 106 elites)'),
+(0, 'area', 1, -4421.0, 1327.0, 144.0, 330, 0, 59, 60, 20, 3, 0, '', 'Gordok Ogre-Mage, Gordok Enforcer (L52-54, 83 elites)'),
+(0, 'area', 1, -4194.0, 1310.0, 161.0, 71, 0, 59, 60, 20, 3, 0, '', 'Gordok Enforcer, Gordok Ogre-Mage (L52-54, 8 elites)'),
+(0, 'area', 1, -4171.0, 1151.0, 161.0, 74, 0, 59, 60, 20, 3, 0, '', 'Gordok Enforcer, Gordok Ogre-Mage (L52-54, 8 elites)'),
+(0, 'area', 1, -4036.0, 1030.0, 160.0, 195, 0, 59, 60, 20, 3, 0, '', 'Gordok Ogre-Mage, Gordok Enforcer (L52-54, 26 elites)'),
+(0, 'area', 1, -3727.0, 1079.0, 152.0, 204, 0, 59, 60, 20, 3, 0, '', 'Gordok Ogre-Mage, Gordok Mauler (L52-54, 74 elites)'),
+(0, 'area', 1, -2917.0, 1892.0, 36.0, 311, 0, 61, 60, 20, 3, 0, '', 'Jademir Oracle, Jademir Tree Warder (L53-62, 183 elites)'),
+(0, 'area', 1, -2875.0, 1079.0, 108.0, 273, 0, 61, 60, 20, 3, 0, '', 'Nascent Pylon Protector, Outcast Necrokhan (L43-61, 41 elites)'),
+(0, 'area', 1, -2678.0, -4921.0, 21.0, 292, 0, 61, 60, 20, 3, 0, '', 'Strashaz Hydra, Minion of Weavil (L55-63, 54 elites)'),
+(0, 'area', 1, -2276.0, 959.0, 121.0, 283, 0, 50, 60, 20, 3, 0, '', 'Corpsefeeder, Magram Necrokhan (L45-45, 21 elites)'),
+(0, 'area', 1, -1451.0, 2708.0, 87.0, 202, 0, 48, 60, 20, 3, 0, '', 'Ambereye Basilisk, Ambereye Reaver (L40-43, 27 elites)'),
+(0, 'area', 1, -1232.0, 2966.0, 80.0, 122, 0, 48, 60, 20, 3, 0, '', 'Rock Borer, Rock Worm (L40-43, 39 elites)'),
+(0, 'area', 1, -651.0, -2187.0, 42.0, 205, 0, 25, 60, 20, 3, 0, '', 'Deviate Slayer, Deviate Creeper (L15-20, 62 elites)'),
+(0, 'area', 1, 2667.0, -5338.0, 114.0, 266, 0, 59, 60, 20, 3, 0, '', 'Blue Dragonspawn, Blue Scalebane (L50-54, 144 elites)'),
+(0, 'area', 1, 3185.0, -3633.0, 129.0, 197, 0, 61, 60, 20, 3, 0, '', 'Emeraldon Boughguard, Emeraldon Tree Warder (L60-62, 65 elites)'),
+(0, 'area', 1, 4268.0, 854.0, -18.0, 162, 0, 27, 60, 20, 3, 0, '', 'Blackfathom Oracle, Blackfathom Tide Priestess (L20-22, 46 elites)'),
+(0, 'area', 1, 4407.0, -4408.0, 901.0, 161, 0, 61, 60, 20, 3, 0, '', 'Hederine Manastalker, Hederine Initiate (L59-60, 13 elites)'),
+(0, 'area', 1, 4460.0, -2418.0, 1123.0, 195, 0, 61, 60, 20, 3, 0, '', 'Awakened Fel Ash Slime (L58-58, 13 elites)'),
+(0, 'area', 1, 5161.0, -4902.0, 857.0, 146, 0, 61, 60, 20, 3, 0, '', 'Frostmaul Giant, Frostmaul Preserver (L59-60, 10 elites)'),
+(0, 'area', 1, 5279.0, -4492.0, 839.0, 134, 0, 61, 60, 20, 3, 0, '', 'Frostmaul Giant, Frostmaul Preserver (L59-60, 12 elites)'),
+(0, 'area', 1, 5283.0, -4737.0, 692.0, 169, 0, 61, 60, 20, 3, 0, '', 'Frostmaul Giant, Frostmaul Preserver (L59-60, 23 elites)'),
+(0, 'area', 1, 5430.0, -2823.0, 1515.0, 221, 0, 61, 60, 20, 3, 0, '', 'Doomguard, Mazzogore (L58-60, 27 elites)'),
+(0, 'area', 1, 5507.0, -3563.0, 1584.0, 312, 0, 61, 60, 20, 3, 0, '', 'Blackthorne Courier, Ve''han Talongrasp (L60-60, 57 elites)'),
+(0, 'area', 1, 6098.0, -4351.0, 671.0, 312, 0, 61, 60, 20, 3, 0, '', 'Cobalt Wyrmkin, Cobalt Scalebane (L55-60, 113 elites)'),
+(522, 'wanderer', 0, 0, 0, 0, 35, 0, 40, 60, 20, 3, 0, '', 'Mor''Ladim (L35): Duskwood: walks the Raven Hill cemetery'),
+(2611, 'wanderer', 0, 0, 0, 0, 35, 0, 47, 60, 20, 3, 0, '', 'Fozruk (L42): Arathi Highlands'),
+(2529, 'wanderer', 0, 0, 0, 0, 35, 0, 30, 60, 20, 3, 0, '', 'Son of Arugal (L25): Silverpine Forest'),
+(5842, 'wanderer', 0, 0, 0, 0, 35, 0, 24, 60, 20, 3, 0, '', 'Takk the Leaper (L19): The Barrens'),
+(1271, 'wanderer', 0, 0, 0, 0, 30, 0, 16, 60, 20, 3, 0, '', 'Old Icebeard (L11): Dun Morogh'),
+(1388, 'wanderer', 0, 0, 0, 0, 30, 0, 16, 60, 20, 3, 0, '', 'Vagash (L11): Dun Morogh'),
+(14267, 'wanderer', 0, 0, 0, 0, 30, 0, 24, 60, 20, 3, 0, '', 'Emogg the Crusher (L19): Loch Modan'),
+(471, 'wanderer', 0, 0, 0, 0, 30, 0, 15, 60, 20, 3, 0, '', 'Mother Fang (L10): Elwynn Forest: Jasperlode Mine'),
+(448, 'wanderer', 0, 0, 0, 0, 30, 0, 10, 60, 20, 3, 0, '', 'Hogger (L11): Elwynn Forest: under 10 only, so the bots who come for him (group row) stay'),
+(1492, 'wanderer', 0, 0, 0, 0, 35, 0, 52, 60, 20, 3, 0, '', 'Gorlash (L47): Stranglethorn Vale'),
+(2447, 'wanderer', 0, 0, 0, 0, 40, 0, 49, 60, 20, 3, 0, '', 'Narillasanz (L44): Alterac Mountains'),
+(2417, 'wanderer', 0, 0, 0, 0, 35, 0, 44, 60, 20, 3, 0, '', 'Grel''borg the Miser (L39): Alterac Mountains'),
+(4499, 'wanderer', 0, 0, 0, 0, 35, 0, 35, 60, 20, 3, 0, '', 'Rok''Alim the Pounder (L30): Thousand Needles'),
+(4686, 'wanderer', 0, 0, 0, 0, 40, 0, 44, 60, 20, 3, 0, '', 'Deepstrider Giant (L39): Desolace'),
+(4687, 'wanderer', 0, 0, 0, 0, 40, 0, 45, 60, 20, 3, 0, '', 'Deepstrider Searcher (L40): Desolace'),
+(5928, 'wanderer', 0, 0, 0, 0, 35, 0, 32, 60, 20, 3, 0, '', 'Sorrow Wing (L27): Stonetalon Mountains'),
+(5934, 'wanderer', 0, 0, 0, 0, 35, 0, 37, 60, 20, 3, 0, '', 'Heartrazor (L32): Thousand Needles'),
+(4339, 'wanderer', 0, 0, 0, 0, 35, 0, 50, 60, 20, 3, 0, '', 'Brimgore (L45): Dustwallow Marsh'),
+(14445, 'wanderer', 0, 0, 0, 0, 35, 0, 50, 60, 20, 3, 0, '', 'Lord Captain Wyrmak (L45): Swamp of Sorrows'),
+(7977, 'wanderer', 0, 0, 0, 0, 30, 0, 53, 60, 20, 3, 0, '', 'Gammerita (L48): The Hinterlands: the turtle on the shore'),
+(14357, 'wanderer', 0, 0, 0, 0, 30, 0, 30, 60, 20, 3, 0, '', 'Lake Thresher (L25): Redridge Mountains'),
+(263380, 'wanderer', 0, 0, 0, 0, 35, 0, 47, 60, 20, 3, 0, '', 'Ghostmaw (L42)'),
+(2635, 'wanderer', 0, 0, 0, 0, 30, 0, 43, 60, 20, 3, 0, '', 'Elder Saltwater Crocolisk (L38): Stranglethorn Vale: the coast'),
+(5357, 'wanderer', 0, 0, 0, 0, 40, 0, 53, 60, 20, 3, 0, '', 'Land Walker (L48): Feralas: the giants walk the roads'),
+(5358, 'wanderer', 0, 0, 0, 0, 40, 0, 54, 60, 20, 3, 0, '', 'Cliff Giant (L49): Feralas'),
+(5359, 'wanderer', 0, 0, 0, 0, 40, 0, 53, 60, 20, 3, 0, '', 'Shore Strider (L48): Desolace coast'),
+(5360, 'wanderer', 0, 0, 0, 0, 40, 0, 54, 60, 20, 3, 0, '', 'Deep Strider (L49): Desolace coast'),
+(5361, 'wanderer', 0, 0, 0, 0, 40, 0, 53, 60, 20, 3, 0, '', 'Wave Strider (L48): Desolace coast'),
+(5466, 'wanderer', 0, 0, 0, 0, 40, 0, 54, 60, 20, 3, 0, '', 'Coast Strider (L49): Tanaris coast'),
+(6148, 'wanderer', 0, 0, 0, 0, 40, 0, 57, 60, 20, 3, 0, '', 'Cliff Walker (L52): Azshara'),
+(6146, 'wanderer', 0, 0, 0, 0, 40, 0, 60, 60, 20, 3, 0, '', 'Cliff Breaker (L55): Azshara'),
+(6147, 'wanderer', 0, 0, 0, 0, 40, 0, 59, 60, 20, 3, 0, '', 'Cliff Thunderer (L54): Azshara'),
+(5469, 'wanderer', 0, 0, 0, 0, 40, 0, 54, 60, 20, 3, 0, '', 'Dune Smasher (L49): Tanaris'),
+(5470, 'wanderer', 0, 0, 0, 0, 40, 0, 55, 60, 20, 3, 0, '', 'Raging Dune Smasher (L50): Tanaris'),
+(6501, 'wanderer', 0, 0, 0, 0, 40, 0, 58, 60, 20, 3, 0, '', 'Stegodon (L53): Un''Goro Crater'),
+(6502, 'wanderer', 0, 0, 0, 0, 40, 0, 59, 60, 20, 3, 0, '', 'Plated Stegodon (L54): Un''Goro Crater'),
+(6503, 'wanderer', 0, 0, 0, 0, 40, 0, 59, 60, 20, 3, 0, '', 'Spiked Stegodon (L54): Un''Goro Crater'),
+(6504, 'wanderer', 0, 0, 0, 0, 40, 0, 60, 60, 20, 3, 0, '', 'Thunderstomp Stegodon (L55): Un''Goro Crater'),
+(448, 'group', 0, 0, 0, 0, 35, 30, 10, 14, 20, 3, 600, 'LF{need}M Hogger in Elwynn, anyone?', 'Hogger (L11)'),
+(221204, 'group', 0, 0, 0, 0, 35, 25, 27, 32, 20, 3, 600, 'LF{need}M Ylanthrius in Duskwood, the mission kill', 'Ylanthrius (L28)'),
+(221206, 'group', 0, 0, 0, 0, 35, 25, 27, 32, 20, 3, 600, 'LF{need}M Vvarc''zul in Duskwood', 'Vvarc'' Zul (L28)'),
+(221207, 'group', 0, 0, 0, 0, 35, 25, 27, 32, 20, 3, 600, 'LF{need}M Amokarok in Duskwood', 'Amokarok (L28)'),
+(264082, 'group', 0, 0, 0, 0, 35, 25, 29, 34, 20, 3, 600, 'LF{need}M Broodmother Valraxx', 'Broodmother Valraxx (L30)'),
+(5760, 'group', 0, 0, 0, 0, 35, 25, 39, 44, 20, 3, 600, 'LF{need}M Lord Azrethoc in Desolace, The Corrupter', 'Lord Azrethoc (L40)'),
+(257059, 'group', 0, 0, 0, 0, 35, 25, 44, 49, 20, 3, 600, 'LF{need}M Chub''chob', 'Chub''chob (L45)'),
+(1493, 'group', 0, 0, 0, 0, 35, 25, 49, 54, 20, 3, 600, 'LF{need}M Mok''rash the Cleaver in Stranglethorn', 'Mok''rash (L50)'),
+(7044, 'group', 0, 0, 0, 0, 35, 20, 50, 55, 20, 3, 600, 'LF{need}M Black Drakes in the Burning Steppes, Dragonkin Menace', 'Black Drake (L52)'),
+(7995, 'group', 0, 0, 0, 0, 35, 20, 57, 60, 20, 3, 600, 'LF{need}M Vile Priestess Hexx, Jintha''Alor', 'Vile Priestess Hexx (L51): in Jintha''Alor (area level 57), so bots of 57+ come'),
+(221325, 'group', 0, 0, 0, 0, 35, 25, 50, 55, 20, 3, 600, 'LF{need}M Hinterlands mission, dragonkin', 'Wyrmkin Starhunter (L51)'),
+(221367, 'group', 0, 0, 0, 0, 35, 25, 50, 55, 20, 3, 600, 'LF{need}M Feralas mission, dragonkin', 'Wyrmkin Berserker (L51)'),
+(221393, 'group', 0, 0, 0, 0, 35, 25, 52, 57, 20, 3, 600, 'LF{need}M Tyrannikus in Feralas', 'Tyrannikus (L53)'),
+(221391, 'group', 0, 0, 0, 0, 35, 25, 52, 57, 20, 3, 600, 'LF{need}M Slirena in Feralas', 'Slirena (L53)'),
+(221331, 'group', 0, 0, 0, 0, 35, 25, 52, 57, 20, 3, 600, 'LF{need}M Florius in the Hinterlands', 'Florius (L53)'),
+(221334, 'group', 0, 0, 0, 0, 35, 25, 52, 57, 20, 3, 600, 'LF{need}M Ghamoo-Raja in the Hinterlands', 'Ghamoo-Raja (L53)'),
+(235892, 'group', 0, 0, 0, 0, 35, 25, 54, 59, 20, 3, 600, 'LF{need}M Prince Halanox, Blackmaw Counter-Offensive', 'Prince Halanox (L55)'),
+(10806, 'group', 0, 0, 0, 0, 35, 25, 55, 60, 20, 3, 600, 'LF{need}M Ursius in Winterspring', 'Ursius (L56)'),
+(10807, 'group', 0, 0, 0, 0, 35, 25, 57, 60, 20, 3, 600, 'LF{need}M Brumeran in Winterspring', 'Brumeran (L58)'),
+(10738, 'group', 0, 0, 0, 0, 35, 20, 58, 60, 20, 4, 600, 'LF{need}M High Chief Winterfall', 'High Chief Winterfall (L59)'),
+(15541, 'group', 0, 0, 0, 0, 35, 20, 58, 60, 20, 4, 600, 'LF{need}M Twilight Marauder Morna in Silithus', 'Twilight Marauder Morna (L60)'),
+(11896, 'group', 0, 0, 0, 0, 35, 20, 60, 60, 20, 4, 600, 'LF{need}M Borelgore in the Plaguelands', 'Borelgore (L61)'),
+(251488, 'group', 0, 0, 0, 0, 35, 20, 60, 60, 20, 4, 600, 'LF{need}M Ghansurok, Drum Up Trouble', 'Ghansurok (L61)');

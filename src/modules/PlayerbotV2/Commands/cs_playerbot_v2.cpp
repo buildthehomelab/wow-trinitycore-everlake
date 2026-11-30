@@ -96,6 +96,7 @@
 #include "Bot/World/WorldEventTactics.h"
 #include "Bot/World/PvpZoneTactics.h"
 #include "Bot/World/WorldBossTactics.h"
+#include "Bot/World/OutdoorEliteTactics.h"
 #include "Api/BotLanguage.h"
 #include "Bot/BotRng.h"
 #include "Session/BotSessionMgr.h"
@@ -3455,6 +3456,8 @@ public:
         handler->PSendSysMessage("pvp zone tactics: %u loaded", uint32(Playerbot::PvpZoneTactics::Count()));
         Playerbot::WorldBossTactics::Load();
         handler->PSendSysMessage("world boss tactics: %u loaded", uint32(Playerbot::WorldBossTactics::Count()));
+        Playerbot::OutdoorEliteTactics::Load();
+        handler->PSendSysMessage("outdoor elite tactics: %u loaded", uint32(Playerbot::OutdoorEliteTactics::Count()));
         handler->PSendSysMessage("%s", Playerbot::Services::Config().effective_summary().c_str());
         return true;
     }

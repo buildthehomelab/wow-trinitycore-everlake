@@ -73,6 +73,7 @@
 #include "Bot/World/WorldEventTactics.h"
 #include "Bot/World/PvpZoneTactics.h"
 #include "Bot/World/WorldBossTactics.h"
+#include "Bot/World/OutdoorEliteTactics.h"
 #include "Api/BotLanguage.h"
 #include "Chat.h"
 #include "Bot/BotIntent.h"
@@ -958,6 +959,7 @@ void Module::Init()
     PvpZoneTactics::Load();
     // World boss tactics (shared DB, migration 0086).
     WorldBossTactics::Load();
+    OutdoorEliteTactics::Load();
     // Which language each player reads the bots' replies in (Api/BotLanguage.h).
     BotLanguage::Load();
 
@@ -1906,6 +1908,7 @@ void Module::OnWorldUpdate(std::chrono::milliseconds diff)
         {
             last_boss_tick = total;
             WorldBossTactics::Tick(GameTime::GetGameTimeMS());
+            OutdoorEliteTactics::Tick(GameTime::GetGameTimeMS());   // the roaming and group elites (Bot/World/OutdoorEliteTactics.h)
         }
     }
     {

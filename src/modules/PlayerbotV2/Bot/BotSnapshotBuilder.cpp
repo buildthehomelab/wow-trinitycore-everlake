@@ -9356,6 +9356,8 @@ std::shared_ptr<BotSnapshot const> BotSnapshotBuilder::Build(Player* p, BotAI* b
     PvpZoneTactics::BuildState(const_cast<Player*>(p), bot_ai, *snap);
     // ---- World bosses (wait by a living one, join once players fight it) ----
     WorldBossTactics::BuildState(const_cast<Player*>(p), bot_ai, *snap);
+    // ---- Outdoor elites (step away from a roaming one, wait by a group elite to pull it with others) ----
+    OutdoorEliteTactics::BuildState(const_cast<Player*>(p), bot_ai, *snap);
 
     // ---- World-quest discovery index ----
     // Modern WoW (Legion+) tags repeatable end-game quests with

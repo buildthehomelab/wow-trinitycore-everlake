@@ -48,6 +48,7 @@ Applied in ascending numeric order; each file records itself in
 - `0084_bot_text_tavern_line.sql` — (shared DB) Karrz's reworded tavern line ("more people should hit the tavern") on our 9003 row
 - `0085_pvp_zone_tactics.sql` — (shared DB) `playerbot_v2_pvp_zone_tactic`: the bots' world PvP zones (attack chance per contested zone, hunter raids on enemy towns and shared quest camps, town defence, Silithyst gathering and turn-in in Silithus, zone notes for the chat model; Bot/World/PvpZoneTactics.h)
 - `0086_world_boss_tactics.sql` — (shared DB) `playerbot_v2_world_boss_tactic`: what the world bots do while a world boss is up (low bots keep out of its ground, one bot calls it out in General, level 58+ bots wait nearby and join once players fight it; Bot/World/WorldBossTactics.h)
+- `0087_outdoor_elite_tactics.sql` — (shared DB) `playerbot_v2_outdoor_elite_tactic`: how the world bots treat the elites of the open world (solo bots under the level keep out of the elite camps and step out of the way of roaming elites; a few bots of the right level gather by a group elite such as Hogger, ask for more in General and pull it together; Bot/World/OutdoorEliteTactics.h)
 - `9003_bot_text_pools.sql` — (shared DB) the say / party / guild chat lines that were hard-coded, moved into the text table (Karrz's 0067)
 
 ## Discipline

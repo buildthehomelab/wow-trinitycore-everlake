@@ -22876,6 +22876,8 @@ void DispatchIdle(BotAI& ai,
                 std::hypot(px - s.raw().pvp_zone.hot_x, py - s.raw().pvp_zone.hot_y) <= s.raw().pvp_zone.hot_radius * 1.5f)
             || (s.raw().world_boss.arrived &&                   // or waiting by a world boss (idle:world_boss_watch)
                 std::hypot(px - s.raw().world_boss.x, py - s.raw().world_boss.y) <= s.raw().world_boss.radius * 2.0f)
+            || (s.raw().outdoor_elite.arrived &&                // or waiting by a group elite (idle:outdoor_elite_wait)
+                std::hypot(px - s.raw().outdoor_elite.x, py - s.raw().outdoor_elite.y) <= s.raw().outdoor_elite.radius * 2.0f)
             || (ai.last_rule_fired() && (std::strcmp(ai.last_rule_fired(), "idle:inn_rest") == 0            // resting at the inn is a reason to stand
                                          || std::strcmp(ai.last_rule_fired(), "idle:mailbox") == 0        // and standing at a mailbox
                                          || std::strcmp(ai.last_rule_fired(), "idle:town_linger") == 0    // or at the place of a town errand
