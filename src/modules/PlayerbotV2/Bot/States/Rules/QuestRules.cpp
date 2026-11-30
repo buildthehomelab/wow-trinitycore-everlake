@@ -924,7 +924,7 @@ bool QuestPursueGoalFire(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView 
     // A place that has just killed several bots (DeathHotspots) is off limits for a bot well below the killers' level:
     // blacklist the objective for 20 minutes so the picker takes another quest.
     if (::Playerbot::DeathHotspots::Instance().Dangerous(poi.map_id, poi.x, poi.y, uint8(s.level()),
-                                                         uint64(GameTime::GetGameTime())))
+                                                         uint64(GameTime::GetGameTime()), s.in_group()))
     {
         ai.blacklist_current_objective(now_ms + 20u * 60u * 1000u);
         ai.set_last_rule_fired("idle:pursue_quest_goal_death_hotspot");

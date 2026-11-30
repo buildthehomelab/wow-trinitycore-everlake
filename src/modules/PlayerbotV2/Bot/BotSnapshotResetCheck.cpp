@@ -128,6 +128,8 @@ void FillEverything(BotSnapshot& s)
     s.pvp_zone.def_valid = true;
     s.pvp_zone.sil_gatherer = true;
     s.world_boss.valid = true;
+    s.outdoor_elite.valid = true;
+    s.outdoor_elite.dodge = true;
 
     s.gossip.gossip_npc = s.guid;
     s.gossip.gossip_options.push_back({});
@@ -287,6 +289,8 @@ bool VerifyResetClearsAll()
     PB_RESET_CHECK(!s.pvp_zone.def_valid, "pvp_zone.def_valid");
     PB_RESET_CHECK(!s.pvp_zone.sil_gatherer, "pvp_zone.sil_gatherer");
     PB_RESET_CHECK(!s.world_boss.valid, "world_boss.valid");
+    PB_RESET_CHECK(!s.outdoor_elite.valid, "outdoor_elite.valid");
+    PB_RESET_CHECK(!s.outdoor_elite.dodge, "outdoor_elite.dodge");
     PB_RESET_CHECK(s.quest_log.quests_index.empty(), "quest_log.quests_index");
     PB_RESET_CHECK(s.quest_log.current_objective.credit_alias_entries.empty(),
                    "quest_log.current_objective.credit_alias_entries");

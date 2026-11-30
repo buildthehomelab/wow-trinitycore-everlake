@@ -780,6 +780,7 @@ bool LeaveHotspotGate(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView con
     if (s.in_group() || s.is_in_dungeon() || s.in_battleground()) return false;
     if (ai.in_post_rescue_grace(now_ms) || ai.in_charter_grace(now_ms)) return false;
     if (s.raw().world_boss.valid) return false;   // waiting by a world boss: the boss's ground keeps every other bot out, not this one
+    if (s.raw().outdoor_elite.valid) return false;   // going to (or waiting by) a group elite inside an elite camp: it came for it
     float bx, by, bz; s.position(bx, by, bz);
     return ::Playerbot::DeathHotspots::Instance().Dangerous(s.map_id(), bx, by, uint8(s.level()),
                                                             uint64(GameTime::GetGameTime()));
@@ -2609,10 +2610,112 @@ bool WorldBossJoinFire(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView co
     return true;
 }
 
+// ---------- idle:outdoor_elite_dodge / idle:outdoor_elite_wait / idle:outdoor_elite_pull ----------
+// The elites of the open world (Bot/World/OutdoorEliteTactics.h). A bot alone that a roaming elite too strong for it comes near steps out
+// of its way, as a player who sees Mor'Ladim or a Feralas giant coming does. A bot that came for a group elite (Hogger, a quest elite)
+// stands at its waiting place outside the elite's reach until enough bots are there, then they pull it together; a real player who
+// fights it gets their help instead (the pull and the kill are his).
+bool OutdoorEliteDodgeGate(BotSnapshotView const& s, BotAI&, GroupSnapshotView const&, uint32)
+{
+    auto const& oe = s.raw().outdoor_elite;
+    if (!oe.dodge || !s.is_alive() || s.in_combat() || s.is_casting() || s.in_group() || s.has_owner_character()) return false;
+    return !s.is_in_dungeon() && !s.in_battleground();
+}
+
+bool OutdoorEliteDodgeFire(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView const&, BotIntentEmitter& emit, uint32 now_ms)
+{
+    auto const& oe = s.raw().outdoor_elite;
+    // A quest objective by the elite is out of reach while it walks there: give it up for a while, or the quest pursuit walks the bot
+    // straight back into it.
+    auto const& poi = s.current_objective_poi();
+    float bx, by, bz; s.position(bx, by, bz);
+    if (poi.map_id == s.map_id() && std::hypot(poi.x - bx, poi.y - by) < 60.0f)
+        ai.blacklist_current_objective(now_ms + 3u * 60u * 1000u);
+    if (!emit.move_to(oe.dx, oe.dy, oe.dz, /*run*/ true)) return false;
+    ai.set_last_rule_fired("idle:outdoor_elite_dodge");
+    TC_LOG_DEBUG("playerbot.v2", "[outdoor_elite] {} lvl={} steps out of the way of elite {}", s.name(), uint32(s.level()), oe.dodge_entry);
+    return true;
+}
+
+bool OutdoorEliteWaitGate(BotSnapshotView const& s, BotAI&, GroupSnapshotView const&, uint32)
+{
+    auto const& oe = s.raw().outdoor_elite;
+    if (!oe.valid || !s.is_alive() || s.in_combat() || s.map_id() != oe.map) return false;
+    if (!oe.arrived && s.raw().quest_log.objective_is_relocation) return false;
+    float bx, by, bz; s.position(bx, by, bz);
+    return std::hypot(oe.x - bx, oe.y - by) <= 150.0f && std::fabs(oe.z - bz) < 40.0f;
+}
+
+bool OutdoorEliteWaitFire(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView const&, BotIntentEmitter& emit, uint32 now_ms)
+{
+    auto const& oe = s.raw().outdoor_elite;
+    float bx, by, bz; s.position(bx, by, bz);
+    ai.set_last_rule_fired("idle:outdoor_elite_wait");
+    float const d = std::hypot(oe.x - bx, oe.y - by);
+    if (d > oe.radius)
+        return emit.move_to(oe.x, oe.y, oe.z, /*run*/ d > 30.0f);
+    // There: it keeps an eye on the elite now and then (one try key per 30 s slot).
+    uint64 const key = (uint64(3) << 40) | (uint64(now_ms / 30000u) << 16) | (oe.entry & 0xFFFFu);
+    if (!ai.action_recently_tried(BotAI::ActionKind::WanderToNode, key, now_ms))
+    {
+        emit.face_target(oe.elite);
+        ai.note_action_retry(BotAI::ActionKind::WanderToNode, key, now_ms);
+    }
+    return true;
+}
+
+bool OutdoorElitePullGate(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView const&, uint32 now_ms)
+{
+    auto const& oe = s.raw().outdoor_elite;
+    if (!oe.valid || !oe.arrived || !(oe.pull || oe.engaged) || oe.elite.IsEmpty()) return false;
+    if (!s.is_alive() || s.in_combat() || s.is_casting() || s.in_group() || s.has_owner_character() || s.hp_pct() < 70) return false;
+    if (s.max_power(0 /*POWER_MANA*/) > 0 && s.power_pct(0) < 50) return false;
+    if (ai.start_attack_recently_refused(oe.elite.GetCounter(), now_ms)) return false;
+    float bx, by, bz; s.position(bx, by, bz);
+    return s.map_id() == oe.map && std::hypot(oe.ex - bx, oe.ey - by) <= 150.0f;
+}
+
+bool OutdoorElitePullFire(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView const&, BotIntentEmitter& emit, uint32)
+{
+    auto const& oe = s.raw().outdoor_elite;
+    if (!emit.start_attack(oe.elite)) return false;
+    ai.set_last_rule_fired("idle:outdoor_elite_pull");
+    TC_LOG_INFO("playerbot.v2", "[outdoor_elite] {} lvl={} {} elite {}", s.name(), uint32(s.level()),
+                oe.engaged ? "helps the players on" : "pulls with the others", oe.entry);
+    return true;
+}
+
 } // anonymous namespace
 
 void RegisterAmbientRules(IdleRuleRegistry& r)
 {
+    {
+        IdleRule rule;
+        rule.name     = "idle:outdoor_elite_dodge";
+        rule.priority = 711;   // over the leave from a death hotspot (709) and the quest funnel: it is coming now
+        rule.min_interval_ms = 1000;
+        rule.gate     = &OutdoorEliteDodgeGate;
+        rule.fire     = &OutdoorEliteDodgeFire;
+        r.register_rule(std::move(rule));
+    }
+    {
+        IdleRule rule;
+        rule.name     = "idle:outdoor_elite_pull";
+        rule.priority = 701;   // with the world boss join (a bot is never on both): under the PvP fights (702-705)
+        rule.min_interval_ms = 1000;
+        rule.gate     = &OutdoorElitePullGate;
+        rule.fire     = &OutdoorElitePullFire;
+        r.register_rule(std::move(rule));
+    }
+    {
+        IdleRule rule;
+        rule.name     = "idle:outdoor_elite_wait";
+        rule.priority = 699;   // with the world boss watch: over the quest pursuit (698), or it walks off
+        rule.min_interval_ms = 2000;
+        rule.gate     = &OutdoorEliteWaitGate;
+        rule.fire     = &OutdoorEliteWaitFire;
+        r.register_rule(std::move(rule));
+    }
     {
         IdleRule rule;
         rule.name     = "idle:world_event_linger";
