@@ -66,6 +66,13 @@
 #include "Bot/AddonHint.h"
 #include "Bot/BotTextMgr.h"
 #include "Bot/BotPlaceNotes.h"
+#include "Bot/Quest/QuestTactics.h"
+#include "Bot/Profession/ProfessionTactics.h"
+#include "Bot/Auction/AuctionTactics.h"
+#include "Fleet/QueueTactics.h"
+#include "Bot/World/WorldEventTactics.h"
+#include "Bot/World/PvpZoneTactics.h"
+#include "Bot/World/WorldBossTactics.h"
 #include "Api/BotLanguage.h"
 #include "Chat.h"
 #include "Bot/BotIntent.h"
@@ -937,6 +944,20 @@ void Module::Init()
     BotTextMgr::instance().Load();
     // Per-dungeon / raid notes for the bots' chat model (shared DB, migration 0065). World thread only.
     BotPlaceNotes::Load();
+    // Per-quest tactics (shared DB, migration 0068): skip / group / kill first / use at hp / notes. Thread-safe lookups.
+    QuestTactics::Load();
+    // Profession tactics (shared DB, migration 0069) and the trainer / vendor-reagent index they need.
+    ProfessionTactics::Load();
+    // Auction house overrides per item (shared DB, migration 0070). Thread-safe lookups.
+    AuctionTactics::Load();
+    // Battleground / arena / dungeon finder queue mix (shared DB, migration 0071). Thread-safe lookups.
+    V2::Fleet::QueueTactics::Load();
+    // World event visits and Call to Arms (shared DB, migration 0072).
+    WorldEventTactics::Load();
+    // World PvP zone tactics (shared DB, migration 0085).
+    PvpZoneTactics::Load();
+    // World boss tactics (shared DB, migration 0086).
+    WorldBossTactics::Load();
     // Which language each player reads the bots' replies in (Api/BotLanguage.h).
     BotLanguage::Load();
 
@@ -1875,6 +1896,16 @@ void Module::OnWorldUpdate(std::chrono::milliseconds diff)
         {
             last_ping_tick = total;
             BotPings::Tick(GameTime::GetGameTimeMS());
+        }
+    }
+    {
+        // The world bosses: which are up, the ground the low bots keep out of, the "X is up" in General (Bot/World/WorldBossTactics.h).
+        // Here, after the maps updated, so no map thread touches the bosses meanwhile.
+        static std::chrono::milliseconds last_boss_tick{0};
+        if (total - last_boss_tick >= std::chrono::milliseconds(5000))
+        {
+            last_boss_tick = total;
+            WorldBossTactics::Tick(GameTime::GetGameTimeMS());
         }
     }
     {

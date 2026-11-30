@@ -1,4 +1,8 @@
 #include "LfgBotFill.h"
+#include "Fleet/QueueTactics.h"
+#include <mutex>
+#include "Guild.h"
+#include "GuildMgr.h"
 #include "Api/BotLanguage.h"
 
 #include "Chat.h"
@@ -196,10 +200,21 @@ namespace
             Playerbot::BotLanguage::LocalizedHandler(player->GetSession()).SendSysMessage(text.c_str());
     }
 
-    uint8 PickDpsClass()
+    // A class the queue tactics name for the role (Fleet/QueueTactics.h, lfg rows), one the player's faction can be on this realm
+    // (Forever has Dwarf Shamans and Undead Paladins); `fallback` when no row fits.
+    uint8 PickRoleClass(char const* role, Player const* leader, uint8 fallback)
+    {
+        std::vector<uint8> pick;
+        for (uint8 c : Playerbot::V2::Fleet::QueueTactics::LfgClasses(role))
+            if (leader && Playerbot::V2::CanHaveCompanionClass(leader, c))   // a race of the player's faction can be it on this realm
+                pick.push_back(c);
+        return pick.empty() ? fallback : pick[urand(0, uint32(pick.size()) - 1)];
+    }
+
+    uint8 PickDpsClass(Player const* leader)
     {
         static constexpr uint8 classes[] = { CLASS_MAGE, CLASS_ROGUE, CLASS_HUNTER, CLASS_WARLOCK };
-        return classes[urand(0, std::size(classes) - 1)];
+        return PickRoleClass("dps", leader, classes[urand(0, std::size(classes) - 1)]);
     }
 
     // The group is at its party size and still lacks a tank or healer: a bot dealing damage (never a real player, never the leader)
@@ -270,7 +285,7 @@ namespace
                     return;
                 }
                 std::string msg;
-                if (!AddCompanionForOwner(leader, role == Playerbot::Role::Dps ? PickDpsClass() : cls, role, msg,
+                if (!AddCompanionForOwner(leader, role == Playerbot::Role::Dps ? PickDpsClass(leader) : cls, role, msg,
                                           role == Playerbot::Role::Tank ? tankLevel : 0))
                 {
                     report += " " + msg;
@@ -279,8 +294,8 @@ namespace
                 ++started;
             }
         };
-        add(CLASS_WARRIOR, Playerbot::Role::Tank, gap.tank);
-        add(CLASS_PRIEST, Playerbot::Role::Healer, gap.healer);
+        add(PickRoleClass("tank", leader, CLASS_WARRIOR), Playerbot::Role::Tank, gap.tank);
+        add(PickRoleClass("healer", leader, CLASS_PRIEST), Playerbot::Role::Healer, gap.healer);
         add(0, Playerbot::Role::Dps, gap.dps);
         return started;
     }
@@ -711,10 +726,20 @@ namespace
 
     // Lists one bot group for players of `alliance` (a faction with a player online): a dungeon of the table, most places taken and
     // one or two of a scarce role open. False when too few free bots could be found.
-    bool ListNewBotGroup(uint32 nowMs, bool alliance)
+    // `guildId`: a guild's dungeon night, only its members, listed under `name` (the guild rows of the queue tactics narrow the
+    // dungeons to theirs).
+    bool ListNewBotGroup(uint32 nowMs, bool alliance, uint64 guildId = 0, std::string const& name = {})
     {
         auto const& config = Playerbot::Services::Config();
-        auto const& activities = config.lfg_bot_groups_activities();
+        std::vector<ListedActivity> activities = config.lfg_bot_groups_activities();
+        if (guildId && Playerbot::V2::Fleet::QueueTactics::HasGuildRows("dungeon_night"))
+            std::erase_if(activities, [](ListedActivity const& a)
+            {
+                for (uint32 const id : Playerbot::V2::Fleet::QueueTactics::GuildPicks("dungeon_night", a.levelMax))
+                    if (id == a.activity)
+                        return false;
+                return true;
+            });
         if (activities.empty() || BotsInListedGroups() >= config.lfg_bot_groups_max_bots())
             return false;
         // The dungeons are tried in random order; each is filled only with bots of its own level range, so the level of the listed
@@ -747,6 +772,7 @@ namespace
             req.level_min = act->levelMin;
             req.level_max = act->levelMax;
             req.content_id = act->map;
+            req.guild_id = guildId;
 
             uint64 leaderLow = 0;
             Playerbot::Services::GroupBuilder().BuildGroup(req, &leaderLow);
@@ -788,7 +814,7 @@ namespace
         // the byte the client writes for a default listing (2 = Relaxed): the one value known to read right
         static constexpr uint8 kDefaultPlayStyle = 2;
         uint32 const category = g_botGroupCategory ? g_botGroupCategory : config.lfg_bot_groups_category();
-        GroupFinderListings::PostBotListing(leader, category, { act.activity }, "", "", kDefaultPlayStyle);
+        GroupFinderListings::PostBotListing(leader, category, { act.activity }, name, name, kDefaultPlayStyle);
         g_botGroups.push_back(ListedBotGroup{ leaderLow, nowMs,
             ListedGroupLifetimeMs(config.lfg_bot_groups_min_seconds(), config.lfg_bot_groups_max_seconds(), Roll()), alliance,
             group->GetMembersCount(), act.activity, size });
@@ -799,6 +825,19 @@ namespace
     }
 }
 
+namespace
+{
+    struct GuildNight { uint64 guild = 0; bool alliance = true; };
+    std::mutex g_guildNightMtx;
+    std::vector<GuildNight> g_guildNights;
+}
+
+void LfgQueueGuildDungeonNight(uint64 guildId, bool alliance)
+{
+    std::lock_guard<std::mutex> lock(g_guildNightMtx);
+    g_guildNights.push_back({ guildId, alliance });
+}
+
 void LfgBotGroupsTick(uint32 nowMs)
 {
     auto const& config = Playerbot::Services::Config();
@@ -807,6 +846,23 @@ void LfgBotGroupsTick(uint32 nowMs)
     g_botGroupsTickMs = nowMs;
     if (!config.lfg_enable() || !Playerbot::Services::Initialized())
         return;
+
+    // Guild dungeon nights asked for since the last tick: a group of each guild's own members, listed under its name.
+    {
+        std::vector<GuildNight> nights;
+        {
+            std::lock_guard<std::mutex> lock(g_guildNightMtx);
+            nights.swap(g_guildNights);
+        }
+        for (GuildNight const& n : nights)
+        {
+            Guild const* guild = sGuildMgr->GetGuildById(n.guild);
+            std::string const label = guild ? "<" + guild->GetName() + "> dungeon night" : std::string("Guild dungeon night");
+            bool const listed = ListNewBotGroup(nowMs, n.alliance, n.guild, label);
+            TC_LOG_INFO("playerbot.v2", "[lfg] guild {} dungeon night: {}", n.guild,
+                        listed ? "a group of its members is listed" : "too few free members of one dungeon's level range");
+        }
+    }
 
     for (auto it = g_botGroups.begin(); it != g_botGroups.end();)
     {

@@ -1,6 +1,7 @@
 // BotGroupBuilder - see header.
 
 #include "BotPool.h"
+#include "QueueTactics.h"
 #include "BotGroupBuilder.h"
 
 #include "../Services.h"
@@ -14,6 +15,10 @@
 #include "OwnerRegistry.h"          // companion (owner-bound) exemption
 
 #include "DB2Stores.h"
+#include "../LfgBotFill.h"
+#include "Battleground.h"
+#include "BattlegroundMgr.h"
+#include "Random.h"
 #include "GameTime.h"
 #include "Group.h"
 #include "GroupMgr.h"
@@ -425,44 +430,49 @@ void BotGroupBuilder::DrainPending(uint32 now_ms)
                         lfg.dungeon_or_bg_id, pf.leader_low);
                     break;
                 }
-                case 4: // BgNight — pick WSG (bg_type_id=2) as default
+                case 4: // BgNight: a battleground the leader's level is allowed into (queue tactics guild rows, else the four)
                 {
+                    uint8 const lvl = leader->GetLevel();
+                    std::vector<uint32> picks = ::Playerbot::V2::Fleet::QueueTactics::GuildPicks("bg_night", lvl);
+                    if (picks.empty())
+                        picks = { 2, 3, 1, 1157 };
+                    std::erase_if(picks, [lvl](uint32 id)
+                    {
+                        BattlegroundTemplate const* t = sBattlegroundMgr->GetBattlegroundTemplateByTypeId(BattlegroundTypeId(id));
+                        return !t || t->IsArena() || t->MapIDs.empty() ||
+                               !DB2Manager::GetBattlegroundBracketByLevel(t->MapIDs.front(), lvl);
+                    });
+                    if (picks.empty())
+                        break;
+                    uint32 const bg_type = picks[urand(0, uint32(picks.size()) - 1)];
                     Intent it{};
                     it.bot_id = pf.leader_low;
                     BgQueueIntent bg{};
                     bg.battlemaster = ObjectGuid::Empty;  // queue-from-anywhere
-                    bg.bg_type_id   = 2;                  // WSG (BattlegroundTypeId)
+                    bg.bg_type_id   = bg_type;
                     it.body = QueueIntent{bg};
                     Services::Intents(pf.leader_low).push(std::move(it));
                     TC_LOG_INFO("playerbot.v2",
-                        "[BotGroupBuilder] DrainPending: BgNight queue (WSG) leader_low={}",
-                        pf.leader_low);
+                        "[BotGroupBuilder] DrainPending: BgNight queue bg_type={} leader_low={}", bg_type, pf.leader_low);
                     break;
                 }
-                case 2: // RaidNight — leader walks to a raid entrance
+                case 2: // RaidNight: the guild gathers at a raid's door (queue tactics guild rows, else Molten Core)
                 {
-                    // Pick a faction-appropriate iconic raid: ICC (mapId
-                    // 631) for Alliance/Horde alike. sMapStore exposes
-                    // the entrance via GetEntrancePos.
-                    if (MapEntry const* me = sMapStore.LookupEntry(631))
+                    std::vector<uint32> raids = ::Playerbot::V2::Fleet::QueueTactics::GuildPicks("raid_night", leader->GetLevel());
+                    if (raids.empty())
+                        raids = { 409 };   // Molten Core, in Blackrock Mountain
+                    uint32 const raid = raids[urand(0, uint32(raids.size()) - 1)];
+                    if (MapEntry const* me = sMapStore.LookupEntry(raid))
                     {
                         int32 ent_map = 0; float ex = 0, ey = 0;
                         if (me->GetEntrancePos(ent_map, ex, ey) && ent_map >= 0)
                         {
-                            float ez = leader->GetPositionZ();
-                            // Update Z via Map::GetHeight is preferable
-                            // but for D.4 the snap-to-ground in the bot's
-                            // path planner handles the Z fix.
-                            Intent it{};
-                            it.bot_id = pf.leader_low;
-                            MoveToIntent mv{};
-                            mv.x = ex; mv.y = ey; mv.z = ez; mv.run = true;
-                            it.body = mv;
-                            Services::Intents(pf.leader_low).push(std::move(it));
+                            // The travel pipeline takes the leader there (taxi, boats, walking); the group follows its leader.
+                            if (BotAI* ai = Services::Registry().ai(pf.leader_low))
+                                ai->set_manual_travel(uint32(ent_map), ex, ey, leader->GetPositionZ());
                             TC_LOG_INFO("playerbot.v2",
-                                "[BotGroupBuilder] DrainPending: RaidNight walk-to-ICC-entrance "
-                                "leader_low={} ent_map={} pos=({:.1f},{:.1f})",
-                                pf.leader_low, ent_map, ex, ey);
+                                "[BotGroupBuilder] DrainPending: RaidNight travel to map {} door leader_low={} ent_map={} pos=({:.1f},{:.1f})",
+                                raid, pf.leader_low, ent_map, ex, ey);
                         }
                     }
                     break;
@@ -558,7 +568,11 @@ void BotGroupBuilder::OnGuildEventForming(CoordEvent const& ev)
     switch (ev.content_id)
     {
         case 2:  req.required = 10; req.want_tank = 2; req.want_healer = 2; req.want_dps = 6; break;
-        case 3:  req.required = 5;  req.want_tank = 1; req.want_healer = 1; req.want_dps = 3; break;
+        case 3:
+            // Dungeon night: the classic client has no dungeon finder queue, so the guild lists a group of its members in the Group
+            // Finder (a dungeon their levels fit) for players to join, as a guild posts its dungeon run (LfgBotFill.cpp).
+            ::Playerbot::V2::LfgQueueGuildDungeonNight(ev.origin_low, (ev.faction_mask & 1u) != 0);
+            return;
         case 4:  req.required = 5;  break;
         default: return;
     }
@@ -613,6 +627,12 @@ void BotGroupBuilder::OnBgTeamForming(CoordEvent const& ev)
     req.level_min    = ev.level_min;
     req.level_max    = ev.level_max;
     req.content_id   = ev.content_id;
+    // Queue tactics: a premade brings its healer(s), the rest deal damage (Fleet/QueueTactics.h).
+    if (uint32 const h = std::min<uint32>(::Playerbot::V2::Fleet::QueueTactics::BgPremadeHealers(), req.required))
+    {
+        req.want_healer = uint8(h);
+        req.want_dps    = uint8(req.required - h);
+    }
     BuildGroup(req);
     // Post-form: queue the group for BG via the leader's intent queue.
     // Deferred to D.4 — needs BgQueueIntent integration with group
@@ -644,6 +664,12 @@ void BotGroupBuilder::OnArenaTeamForming(CoordEvent const& ev)
     req.level_max    = ev.level_max;
     req.content_id   = ev.content_id;     // arena BattlemasterList id
     req.arena_type   = ev.arena_type;
+    // Queue tactics: a team with a healer, as players' teams are (healer + damage in 2v2, healer + two in 3v3).
+    if (uint32 const h = std::min<uint32>(::Playerbot::V2::Fleet::QueueTactics::ArenaHealers(ev.arena_type), req.required - 1u))
+    {
+        req.want_healer = uint8(h);
+        req.want_dps    = uint8(req.required - h);
+    }
     BuildGroup(req);
 }
 

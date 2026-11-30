@@ -20154,7 +20154,15 @@ bool AutoactDispatch(BotSnapshotView const& s, BotAI& ai,
                 const uint32 wtn_now_ms = s.published_at_ms();
                 for (auto const& obj : s.raw().world_objects.nearby_objects)
                 {
-                    if (obj.go_type != GO_GATHERING_NODE_LOCAL) continue;
+                    // A modern node (type 50), or on Classic an herb or vein: a chest locked by Herbalism or Mining
+                    // (gather_skill), closed, and within the bot's skill (idle:gather's Gatherable). The type-50 test alone
+                    // never matched a Classic node, so this seek never ran on the realm.
+                    if (obj.go_type != GO_GATHERING_NODE_LOCAL)
+                    {
+                        if (obj.gather_skill == 0 || !obj.gather_ready) continue;
+                        uint16 const have = s.skill_value(obj.gather_skill);
+                        if (have == 0 || have < obj.gather_req || s.is_skill_capped(obj.gather_skill)) continue;
+                    }
                     if (ai.action_recently_tried(BotAI::ActionKind::WanderToNode,
                                                  obj.guid.GetCounter(), wtn_now_ms))
                         continue;
@@ -22080,6 +22088,17 @@ bool AutoactDispatch(BotSnapshotView const& s, BotAI& ai,
             // recipe order is whatever the snapshot delivered (no further
             // tiebreak — server cooldowns make sequential casts deterministic
             // anyway).
+            // The profession plan's recipe first (Bot/Profession/ProfessionTactics.h): the one the bot buys reagents for.
+            for (auto const& pc : s.raw().profession_plan.crafts)
+            {
+                if (s.is_skill_capped(pc.skill)) continue;
+                const RecipeColor c = ResolveRecipeColor(pc.spell, s.skill_value(pc.skill));
+                if (c == RecipeColor::Gray || c == RecipeColor::Unknown) continue;
+                if (!RecipeFocusNear(s, pc.spell) || !s.is_ready(pc.spell) || !s.has_reagents(pc.spell)) continue;
+                emit.cast(pc.spell);
+                ai.set_last_rule_fired("idle:craft_skillup");
+                return true;
+            }
             uint32      best_spell = 0;
             RecipeColor best_color = RecipeColor::Unknown;
             uint16      best_skill = 0xFFFFu;
@@ -22088,6 +22107,7 @@ bool AutoactDispatch(BotSnapshotView const& s, BotAI& ai,
                 RecipeMeta const* meta = FindRecipeMeta(spell_id);
                 if (!meta) continue;
                 if (s.is_skill_capped(meta->skill_line_id)) continue;
+                if (ProfessionTactics::IsAvoided(spell_id)) continue;   // a transmute and the like: not a skill-up recipe
                 const uint16 cur = s.skill_value(meta->skill_line_id);
                 const RecipeColor c = ResolveRecipeColor(spell_id, cur);
                 if (c == RecipeColor::Gray || c == RecipeColor::Unknown) continue;
@@ -22849,6 +22869,13 @@ void DispatchIdle(BotAI& ai,
         bool const exempt = ::Playerbot::Pool::IsScenarioBot(s.guid().GetCounter()) || s.has_owner_character() || s.in_group() || s.in_battleground() || s.is_in_instance() || s.on_transport()
             || s.is_mounted() || s.is_swimming() || s.in_combat() || s.is_casting() || s.hp_pct() < 70
             || Classic::IsEating(s) || Classic::IsDrinking(s)   // a meal or a mana drink is a reason to stand
+            || s.raw().quest_tactics.escort_valid               // so is waiting by an escort NPC at one of its stops (idle:quest_escort)
+            || (s.raw().world_event.arrived &&                  // and looking round a world event (idle:world_event_linger)
+                std::hypot(px - s.raw().world_event.x, py - s.raw().world_event.y) <= s.raw().world_event.radius * 1.5f)
+            || (s.raw().pvp_zone.hot_arrived &&                 // or raiding a PvP hotspot (idle:pvp_hotspot_linger)
+                std::hypot(px - s.raw().pvp_zone.hot_x, py - s.raw().pvp_zone.hot_y) <= s.raw().pvp_zone.hot_radius * 1.5f)
+            || (s.raw().world_boss.arrived &&                   // or waiting by a world boss (idle:world_boss_watch)
+                std::hypot(px - s.raw().world_boss.x, py - s.raw().world_boss.y) <= s.raw().world_boss.radius * 2.0f)
             || (ai.last_rule_fired() && (std::strcmp(ai.last_rule_fired(), "idle:inn_rest") == 0            // resting at the inn is a reason to stand
                                          || std::strcmp(ai.last_rule_fired(), "idle:mailbox") == 0        // and standing at a mailbox
                                          || std::strcmp(ai.last_rule_fired(), "idle:town_linger") == 0    // or at the place of a town errand

@@ -116,6 +116,18 @@ void FillEverything(BotSnapshot& s)
     s.quest_log.current_quest_id = 1;
     s.quest_log.bridge_route.push_back({});
     s.quest_log.actionable_objectives.push_back({});
+    s.quest_tactics.kill_first.push_back(1);
+    s.quest_tactics.use_at_hp.push_back({});
+    s.quest_tactics.escort_valid = true;
+    s.profession_plan.crafts.push_back({});
+    s.profession_plan.buys.push_back({});
+    s.profession_plan.trip_valid = true;
+    s.world_event.valid = true;
+    s.pvp_zone.hot_valid = true;
+    s.pvp_zone.sil_carrying = true;
+    s.pvp_zone.def_valid = true;
+    s.pvp_zone.sil_gatherer = true;
+    s.world_boss.valid = true;
 
     s.gossip.gossip_npc = s.guid;
     s.gossip.gossip_options.push_back({});
@@ -263,6 +275,18 @@ bool VerifyResetClearsAll()
     PB_RESET_CHECK(s.group.group_guid == ObjectGuid::Empty, "group");
 
     PB_RESET_CHECK(s.quest_log.quests.empty(), "quest_log.quests");
+    PB_RESET_CHECK(s.quest_tactics.kill_first.empty(), "quest_tactics.kill_first");
+    PB_RESET_CHECK(s.quest_tactics.use_at_hp.empty(), "quest_tactics.use_at_hp");
+    PB_RESET_CHECK(!s.quest_tactics.escort_valid, "quest_tactics.escort_valid");
+    PB_RESET_CHECK(s.profession_plan.crafts.empty(), "profession_plan.crafts");
+    PB_RESET_CHECK(s.profession_plan.buys.empty(), "profession_plan.buys");
+    PB_RESET_CHECK(!s.profession_plan.trip_valid, "profession_plan.trip_valid");
+    PB_RESET_CHECK(!s.world_event.valid, "world_event.valid");
+    PB_RESET_CHECK(!s.pvp_zone.hot_valid, "pvp_zone.hot_valid");
+    PB_RESET_CHECK(!s.pvp_zone.sil_carrying, "pvp_zone.sil_carrying");
+    PB_RESET_CHECK(!s.pvp_zone.def_valid, "pvp_zone.def_valid");
+    PB_RESET_CHECK(!s.pvp_zone.sil_gatherer, "pvp_zone.sil_gatherer");
+    PB_RESET_CHECK(!s.world_boss.valid, "world_boss.valid");
     PB_RESET_CHECK(s.quest_log.quests_index.empty(), "quest_log.quests_index");
     PB_RESET_CHECK(s.quest_log.current_objective.credit_alias_entries.empty(),
                    "quest_log.current_objective.credit_alias_entries");

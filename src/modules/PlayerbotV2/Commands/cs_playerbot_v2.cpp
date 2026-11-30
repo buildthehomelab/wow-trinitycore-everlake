@@ -89,6 +89,13 @@
 #include "Bot/BotPersonality.h"
 #include "Bot/BotTextMgr.h"
 #include "Bot/BotPlaceNotes.h"
+#include "Bot/Quest/QuestTactics.h"
+#include "Bot/Profession/ProfessionTactics.h"
+#include "Bot/Auction/AuctionTactics.h"
+#include "Fleet/QueueTactics.h"
+#include "Bot/World/WorldEventTactics.h"
+#include "Bot/World/PvpZoneTactics.h"
+#include "Bot/World/WorldBossTactics.h"
 #include "Api/BotLanguage.h"
 #include "Bot/BotRng.h"
 #include "Session/BotSessionMgr.h"
@@ -3434,6 +3441,20 @@ public:
         Playerbot::BotPlaceNotes::Load();
         handler->PSendSysMessage("dungeon / raid notes: %u loaded", uint32(Playerbot::BotPlaceNotes::Count()));
         handler->PSendSysMessage("dungeon tactics: %u loaded", uint32(Playerbot::Services::Dungeons().LoadPlaceTactics()));
+        Playerbot::QuestTactics::Load();
+        handler->PSendSysMessage("quest tactics: %u loaded", uint32(Playerbot::QuestTactics::Count()));
+        Playerbot::ProfessionTactics::Load();
+        handler->PSendSysMessage("profession tactics: %u loaded", uint32(Playerbot::ProfessionTactics::Count()));
+        Playerbot::AuctionTactics::Load();
+        handler->PSendSysMessage("auction tactics: %u loaded", uint32(Playerbot::AuctionTactics::Count()));
+        Playerbot::V2::Fleet::QueueTactics::Load();
+        handler->PSendSysMessage("queue tactics: %u loaded", uint32(Playerbot::V2::Fleet::QueueTactics::Count()));
+        Playerbot::WorldEventTactics::Load();
+        handler->PSendSysMessage("world event tactics: %u loaded", uint32(Playerbot::WorldEventTactics::Count()));
+        Playerbot::PvpZoneTactics::Load();
+        handler->PSendSysMessage("pvp zone tactics: %u loaded", uint32(Playerbot::PvpZoneTactics::Count()));
+        Playerbot::WorldBossTactics::Load();
+        handler->PSendSysMessage("world boss tactics: %u loaded", uint32(Playerbot::WorldBossTactics::Count()));
         handler->PSendSysMessage("%s", Playerbot::Services::Config().effective_summary().c_str());
         return true;
     }

@@ -12,6 +12,7 @@
 #include "SoakAnchors.h"
 #include "CompanionRole.h"
 #include "BotQueueFiller.h"
+#include "QueueTactics.h"
 #include "InstanceGroupCap.h"
 #include "InstanceEntry.h"
 #include "RaidSubgroupPlan.h"
@@ -5617,14 +5618,14 @@ void BotPopulationManager::SeedBgMatches(uint32 now_ms)
         std::vector<uint16> wanted;
         std::string const list = sConfigMgr->GetStringDefault("Playerbot.Bg.AutoSeed.Types", "", true);
         if (list.empty())
-            wanted = { 2, 3, 1 };
+            wanted = { 2, 3, 1, 1157 };   // + Darkspear Islands (Forever); dropped when the template is missing
         else
             for (std::string_view tok : Trinity::Tokenize(list, ',', false))
                 if (Optional<uint32> id = Trinity::StringTo<uint32>(tok))
                     wanted.push_back(uint16(*id));
         seed_types.clear();
         for (uint16 id : wanted)
-            if (sBattlegroundMgr->GetBattlegroundTemplateByTypeId(BattlegroundTypeId(id)))
+            if (sBattlegroundMgr->GetBattlegroundTemplateByTypeId(BattlegroundTypeId(id)) && QueueTactics::BgJoins(id))
                 seed_types.push_back(id);
     }
     if (seed_types.empty())

@@ -2459,7 +2459,10 @@ static bool GroupFightPick(BotAI& ai, BotSnapshotView const& s, GroupSnapshotVie
             return;
         GroupFight::TankCandidate c;
         c.mob.leader_ordered = named;
-        c.mob.priority_add = s.raw().pve_order.active && u.guid == s.raw().pve_order.kill_focus;
+        c.mob.priority_add = (s.raw().pve_order.active && u.guid == s.raw().pve_order.kill_focus)
+            // the quest tactics' kill_first mobs of the quests in the bot's log, outdoors (dungeons have the coordinator's order)
+            || (!s.is_in_instance() && std::find(s.raw().quest_tactics.kill_first.begin(), s.raw().quest_tactics.kill_first.end(),
+                                                 u.entry) != s.raw().quest_tactics.kill_first.end());
         c.mob.tank_target = !tank_victim.IsEmpty() && u.guid == tank_victim;
         c.mob.leader_target = leader_target;
         c.mob.on_member = on_member;
@@ -3815,6 +3818,112 @@ void DispatchInCombat(BotAI& ai,
                 }
                 break;
             }
+        }
+    }
+
+    // ---- Quest tactics outdoors (Bot/Quest/QuestTactics.h) ----
+    // Dungeons have the PvE coordinator's kill order (above); out in the world a bot fights what attacks it in threat order. For the
+    // quests in its log the bot (1) saves its escort: a mob on the escort NPC is attacked first, (2) weakens then uses: once the
+    // target of a use_at_hp row is low enough the quest item goes on it, (3) kills the quest's kill_first mobs (the camp's healer)
+    // before the rest of what fights it or its group. Same hysteresis as combat:pve_kill_focus.
+    // Healers keep healing (the escort's attackers are the others'), and an owner's hold or order wins.
+    Role const qt_role = ai.effective_role(snapshot);
+    if (!snapshot.in_battleground() && !snapshot.is_in_instance() && snapshot.is_alive() && !snapshot.is_casting() && !on_owner_attack &&
+        qt_role != Role::Healer && !HeldByOwner(ai, snapshot))
+    {
+        auto const& qt = snapshot.raw().quest_tactics;
+        const uint32 qt_now = snapshot.published_at_ms();
+        auto find_enemy = [&](ObjectGuid g) -> NearbyUnit const*
+        {
+            for (auto const& u : snapshot.raw().combat.attackers)
+                if (u.guid == g) return &u;
+            for (auto const& u : snapshot.nearby_enemies())
+                if (u.guid == g) return &u;
+            return nullptr;
+        };
+        auto switch_to = [&](NearbyUnit const& u, char const* rule) -> bool
+        {
+            if (u.hp <= 0 || snapshot.victim() == u.guid)
+                return false;
+            const uint64 key = u.guid.GetCounter();
+            if (ai.action_recently_tried(BotAI::ActionKind::PveTargetSwitch, key, qt_now) ||
+                ThreatHoldActive(ai, snapshot, u.guid, &group) || !emit.start_attack(u.guid))
+                return false;
+            ai.note_action_retry(BotAI::ActionKind::PveTargetSwitch, key, qt_now);
+            ai.set_last_rule_fired(rule);
+            return true;
+        };
+        // (1) the escort
+        if (qt.escort_valid && qt.escort_in_combat)
+        {
+            NearbyUnit const* cur = find_enemy(snapshot.victim());
+            if (!cur || cur->victim != qt.escort)
+            {
+                NearbyUnit const* best = nullptr;
+                float best_d = std::numeric_limits<float>::max();
+                for (auto const& u : snapshot.nearby_enemies())
+                {
+                    if (u.hp <= 0 || u.victim != qt.escort) continue;
+                    float const d = std::hypot(u.x - qt.escort_x, u.y - qt.escort_y);
+                    if (d < best_d) { best_d = d; best = &u; }
+                }
+                if (best && switch_to(*best, "combat:quest_escort_defend"))
+                    return;
+            }
+        }
+        // (2) weaken, then use the item
+        if (!qt.use_at_hp.empty() && !snapshot.victim().IsEmpty())
+            if (NearbyUnit const* v = find_enemy(snapshot.victim()))
+                for (auto const& row : qt.use_at_hp)
+                {
+                    if (v->entry != row.target || v->hp <= 0 || v->max_hp <= 0) continue;
+                    if (int64(v->hp) * 100 > int64(v->max_hp) * row.pct) continue;
+                    const uint64 key = (uint64(row.item) << 32) ^ v->guid.GetCounter();
+                    if (ai.action_recently_tried(BotAI::ActionKind::QuestStartItem, key, qt_now)) continue;
+                    if (emit.use_item_by_entry(row.item, v->guid))
+                    {
+                        ai.note_action_retry(BotAI::ActionKind::QuestStartItem, key, qt_now);
+                        ai.set_last_rule_fired("combat:quest_use_at_hp");
+                        return;
+                    }
+                }
+        // (3) kill first: among the mobs on the bot, its group, its pets or its escort, in row order. Not for a tank (it holds what
+        // is on the group), not in a group fight (GroupFightPick ranks the kill_first mobs through priority_add) and not while a
+        // live skull or cross stands (combat:follow_skull owns the target: the two would swap the bot every 8 s).
+        bool qt_marked = false;
+        if (group.exists())
+            for (ObjectGuid const mark : { group.raid_mark(7), group.raid_mark(6) })
+            {
+                if (mark.IsEmpty()) continue;
+                for (auto const& u : snapshot.nearby_enemies())
+                    if (u.guid == mark && u.hp > 0) { qt_marked = true; break; }
+                if (qt_marked) break;
+            }
+        if (!qt.kill_first.empty() && qt_role != Role::Tank && !ai.group_fight() && !qt_marked)
+        {
+            NearbyUnit const* cur = find_enemy(snapshot.victim());
+            auto rank_of = [&](uint32 entry) -> size_t
+            {
+                auto it = std::find(qt.kill_first.begin(), qt.kill_first.end(), entry);
+                return it == qt.kill_first.end() ? qt.kill_first.size() : size_t(it - qt.kill_first.begin());
+            };
+            size_t const cur_rank = cur ? rank_of(cur->entry) : qt.kill_first.size();
+            NearbyUnit const* best = nullptr;
+            size_t best_rank = cur_rank;
+            auto consider = [&](NearbyUnit const& u)
+            {
+                if (u.hp <= 0 || u.is_cc_locked) return;
+                ThreatVictim const vk = ThreatVictim(u.victim_kind);
+                bool const ours = vk == ThreatVictim::Me || vk == ThreatVictim::Tank || vk == ThreatVictim::Member ||
+                                  vk == ThreatVictim::MemberPet || (qt.escort_valid && u.victim == qt.escort);
+                if (!ours) return;
+                size_t const r = rank_of(u.entry);
+                if (r < best_rank) { best_rank = r; best = &u; }
+            };
+            for (auto const& u : snapshot.raw().combat.attackers) consider(u);
+            for (auto const& u : snapshot.nearby_enemies()) consider(u);
+            if (best && switch_to(*best, "combat:quest_kill_first"))
+                return;
         }
     }
 

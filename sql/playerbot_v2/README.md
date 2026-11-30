@@ -28,7 +28,11 @@ Applied in ascending numeric order; each file records itself in
 - `0065_place_notes.sql` — (shared DB) `playerbot_v2_place_note`: per-dungeon / raid / battleground / arena notes (bosses in order, doors, the fights that wipe groups, the objective) added to the bots' chat-model instructions inside that map (Bot/BotPlaceNotes.h). Numbered past upstream forever-bots' 0063-0064
 - `0066_place_tactics.sql` — (shared DB) `playerbot_v2_place_tactic`: hand-written per-dungeon tactics merged into the bots' dungeon advice (kill first, interrupt, cc, avoid_aura, ignore, pull_alone, pull_back spots): pull-back spots for the crowded rooms of every classic and Forever dungeon, and kill-first / cc / pull-alone rows from the Wowhead Forever dungeon guides
 - `0067_excavation_ruins_scholomance_routes.sql` — (shared DB) dungeon routes for Excavation Site: Wetlands (map 2998), Ruins of Lordaeron (map 2999) and Scholomance (map 289), built from their navmesh with mmap_probe
-- `0068`–`0072` — reserved for the bot-tactics work (quest, profession, auction house and queue tactics), not in this list until it lands
+- `0068_quest_tactics.sql` — (shared DB) `playerbot_v2_quest_tactic`: per-quest tactics for the bots (skip, group, solo, kill_first, use_at_hp, note; Bot/Quest/QuestTactics.h), with kill-first rows for the healers of 27 classic quest camps (28 rows)
+- `0069_profession_tactics.sql` — (shared DB) `playerbot_v2_profession_tactic`: hand overrides (prefer / avoid a recipe) for the bots' profession plan (Bot/Profession/ProfessionTactics.h), which works out the recipe to craft, the vendor reagents and trainer trips from the realm's data
+- `0070_auction_tactics.sql` — (shared DB) `playerbot_v2_auction_tactic`: per-item auction house overrides for the bots (never_sell, floor, price; Bot/Auction/AuctionTactics.h); no rows yet
+- `0071_queue_tactics.sql` — (shared DB) `playerbot_v2_queue_tactic`: the bots' battleground / arena / dungeon finder queue mix (healer places per battleground, which battlegrounds bots join on their own, premade and arena healers, dungeon finder classes, what guild event nights go to; Fleet/QueueTactics.h)
+- `0072_world_event_tactics.sql` — (shared DB) `playerbot_v2_world_event_tactic`: world event visits (a share of the free bots go to the Darkmoon Faire, festival sites, Booty Bay's fishing contest and stay a while) and the Call to Arms battleground preference (Bot/World/WorldEventTactics.h)
 - Karrz1/ForeverCore 0.1.40, renumbered (his number in brackets; his 0067 is our 9003, already applied):
   - `0073_companion_owner_orders.sql` [0060] — `playerbot_v2_character.owner_orders`: a companion's standing "loot all" and "gather on" orders, kept across relog, `.bot call` and restart. The worldserver refuses to start the module without it (`kRequiredCharactersMigration`)
   - `0074_drowned_city_marrow_crumb.sql` [0061] — (shared DB) Drowned City route crumb 107 off Deathless Marrow's dais
@@ -42,6 +46,8 @@ Applied in ascending numeric order; each file records itself in
   - `0082_shapers_terrace_route_not_through_the_titanic_door.sql` [0070] — (shared DB) Shaper's Terrace route without the walk through the locked Titanic Door
   - `0083_alcaz_prison_route_as_live_clears_it.sql` [0071] — (shared DB) Alcaz Prison route in live's kill order, through the doors the rogue picks
 - `0084_bot_text_tavern_line.sql` — (shared DB) Karrz's reworded tavern line ("more people should hit the tavern") on our 9003 row
+- `0085_pvp_zone_tactics.sql` — (shared DB) `playerbot_v2_pvp_zone_tactic`: the bots' world PvP zones (attack chance per contested zone, hunter raids on enemy towns and shared quest camps, town defence, Silithyst gathering and turn-in in Silithus, zone notes for the chat model; Bot/World/PvpZoneTactics.h)
+- `0086_world_boss_tactics.sql` — (shared DB) `playerbot_v2_world_boss_tactic`: what the world bots do while a world boss is up (low bots keep out of its ground, one bot calls it out in General, level 58+ bots wait nearby and join once players fight it; Bot/World/WorldBossTactics.h)
 - `9003_bot_text_pools.sql` — (shared DB) the say / party / guild chat lines that were hard-coded, moved into the text table (Karrz's 0067)
 
 ## Discipline

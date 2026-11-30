@@ -10516,13 +10516,13 @@ Result API::bg_port(uint16 bg_type_id, bool accept)
     return Result::Ok;
 }
 
-Result API::bg_leave()
+Result API::bg_leave(bool no_deserter)
 {
     if (!p_) return Result::Other;
     if (Battleground* bg = p_->GetBattleground())
     {
         if (p_->IsInCombat() && bg->GetStatus() != STATUS_WAIT_LEAVE) return Result::Locked;
-        p_->LeaveBattleground();
+        p_->LeaveBattleground(/*teleportToEntryPoint*/ true, /*withoutDeserterDebuff*/ no_deserter);
         // After leaving the active BG, also drop ALL other queue slots.
         // Without this the bot can still be invited into a phantom queue
         // it stacked up earlier (different bg_type_id), keeping it out
@@ -11484,11 +11484,19 @@ Result API::trainer_buy_all_available(ObjectGuid trainer_npc,
     // spell only and the loop continues with the next.
     auto const& spells = trainer->GetSpells();
     bool any_learned = false;
+    // Profession spells (a rank, a recipe) leave the bot its repair and food money: 1g + 20s a level, as the profession plan
+    // (Bot/Profession/ProfessionTactics.cpp) counts it. Class spells are bought whatever is left.
+    uint64 const prof_reserve = 10000ull + uint64(p_->GetLevel()) * 2000ull;
     for (auto const& s : spells)
     {
         if (p_->HasSpell(s.SpellId))
         {
             if (out_already) ++*out_already;
+            continue;
+        }
+        if (s.ReqSkillLine && p_->GetMoney() < uint64(s.MoneyCost) + prof_reserve)
+        {
+            if (out_skipped) ++*out_skipped;
             continue;
         }
         trainer->TeachSpell(npc, p_, s.SpellId);

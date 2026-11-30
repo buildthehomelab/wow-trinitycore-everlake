@@ -402,6 +402,17 @@ bool QuestAutoAcceptFire(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView 
 }
 
 // ---------- idle:quest_abandon_unachievable ----------
+// Quest tactics (Bot/Quest/QuestTactics.h): a `skip` quest not done yet, and a group quest held by a world bot with no group. A bot
+// with an owner keeps its quests: its player may group it again.
+bool TacticDrop(BotSnapshotView const& s, QuestEntry const& q)
+{
+    if (q.state == 1)
+        return false;
+    if (q.tactic_skip)
+        return true;
+    return q.tactic_solo_leaves && s.raw().owner_guid.IsEmpty();
+}
+
 bool QuestAbandonUnachievableGate(BotSnapshotView const& s, BotAI&, GroupSnapshotView const&,uint32)
 {
     // Never abandon quests while in a BG / dungeon (BG audit S2). This rule
@@ -419,6 +430,7 @@ bool QuestAbandonUnachievableGate(BotSnapshotView const& s, BotAI&, GroupSnapsho
         // dominant leveling-stall cause: 13,641 bots held it complete.
         if (q.unturnable) return true;
         if (q.unachievable && q.state != 1) return true;
+        if (TacticDrop(s, q)) return true;
     }
     return false;
 }
@@ -429,13 +441,17 @@ bool QuestAbandonUnachievableFire(BotSnapshotView const& s, BotAI& ai, GroupSnap
     {
         const bool junk         = q.unturnable;                      // abandon at any state
         const bool unachievable = q.unachievable && q.state != 1;    // incomplete + can't advance
-        if (!junk && !unachievable) continue;
+        const bool tactic       = !junk && !unachievable && TacticDrop(s, q);
+        if (!junk && !unachievable && !tactic) continue;
         ai.blacklist_quest(q.quest_id, s.raw().published_at_ms);
         emit.abandon_quest(q.quest_id);
         ai.set_last_rule_fired("idle:quest_abandon_unachievable");
         if (BotBridge::Enabled())
-            BotBridge::ReportQuestFail(s.bot_id(), q.quest_id, junk ? "dropped the quest: it can never be turned in"
-                                                                    : "dropped the quest: an objective needs a script credit bots cannot get (no normal mob to kill for it)");
+            BotBridge::ReportQuestFail(s.bot_id(), q.quest_id,
+                junk     ? "dropped the quest: it can never be turned in"
+                : tactic ? (q.tactic_skip ? "dropped the quest: the bots' quest tactics say to leave it"
+                                          : "dropped the quest: it needs a group and I am alone")
+                         : "dropped the quest: an objective needs a script credit bots cannot get (no normal mob to kill for it)");
         return true;
     }
     return false;
@@ -1015,10 +1031,67 @@ bool QuestSiteShareFire(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView c
     return false;   // side effect only
 }
 
+// ---------- idle:quest_escort ----------
+// An escort quest: the NPC whose escort script runs for this bot (or its group) walks its path, and the quest fails when it dies
+// or the escorter falls behind. The bot keeps at its side: it walks with it while it moves and waits by it while it stops; the
+// fight side is combat:quest_escort_defend (State_InCombat). QuestTactics::BuildState finds the escort. Companions follow their
+// player instead (the rule is a world errand, skipped for them).
+bool QuestEscortGate(BotSnapshotView const& s, BotAI&, GroupSnapshotView const&, uint32)
+{
+    auto const& qt = s.raw().quest_tactics;
+    return qt.escort_valid && s.is_alive() && !s.in_combat() && !s.in_battleground();
+}
+
+bool QuestEscortFire(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView const&, BotIntentEmitter& emit, uint32)
+{
+    auto const& qt = s.raw().quest_tactics;
+    float bx, by, bz; s.position(bx, by, bz);
+    // An ambush on the escort alone leaves the bot out of combat: it opens on the mob nearest the escort.
+    if (qt.escort_in_combat)
+    {
+        NearbyUnit const* best = nullptr;
+        float best_d = std::numeric_limits<float>::max();
+        for (auto const& u : s.nearby_enemies())
+        {
+            if (u.hp <= 0 || u.victim != qt.escort) continue;
+            float const d = std::hypot(u.x - qt.escort_x, u.y - qt.escort_y);
+            if (d < best_d) { best_d = d; best = &u; }
+        }
+        if (best && emit.start_attack(best->guid))
+        {
+            ai.set_last_rule_fired("idle:quest_escort_defend");
+            return true;
+        }
+    }
+    float const d = std::hypot(qt.escort_x - bx, qt.escort_y - by);
+    constexpr float kBeside = 4.0f;    // close enough while the escort stands
+    constexpr float kKeepUp = 2.5f;    // follow distance while it walks
+    ai.set_last_rule_fired("idle:quest_escort");
+    if (d <= kBeside && !qt.escort_moving)
+        return true;                   // wait by it (the tick is used, so nothing walks the bot off)
+    if (d <= kKeepUp)
+        return true;
+    // A point just short of the escort, on the line from the bot, so the bot does not walk into it.
+    float const back = std::min(kKeepUp, d);
+    float const tx = qt.escort_x - (qt.escort_x - bx) / d * back;
+    float const ty = qt.escort_y - (qt.escort_y - by) / d * back;
+    emit.move_to(tx, ty, qt.escort_z, /*run*/ d > 12.0f);
+    return true;
+}
+
 } // anonymous namespace
 
 void RegisterQuestRules(IdleRuleRegistry& r)
 {
+    {
+        // Above the other quest rules and the abandon rule (730): an escort that loses its escorter fails the quest.
+        IdleRule rule;
+        rule.name     = "idle:quest_escort";
+        rule.priority = 740;
+        rule.gate     = &QuestEscortGate;
+        rule.fire     = &QuestEscortFire;
+        r.register_rule(std::move(rule));
+    }
     {
         IdleRule rule;
         rule.name     = "idle:quest_site_share";

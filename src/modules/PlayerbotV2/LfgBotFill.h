@@ -22,6 +22,10 @@ void LfgTick(uint32 nowMs);
 bool LfgFillNow(Player* leader, Playerbot::Role ownRole, std::string& msg);
 // Bot-made groups in the Group Finder list (Playerbot.Lfg.BotGroups.*): every second from the world tick.
 void LfgBotGroupsTick(uint32 nowMs);
+// A bot guild's dungeon night (Fleet/BotGuildEventScheduler): a group of its own members is listed in the Group Finder as
+// "<guild> dungeon night" at the next LfgBotGroupsTick, in a dungeon whose level range has enough free members (the guild rows of
+// Fleet/QueueTactics.h narrow the dungeons), so players can join it. Any thread.
+void LfgQueueGuildDungeonNight(uint64 guildId, bool alliance);
 // A player searched the list: list a bot group for their faction now when there is none (a failed try is not repeated within 5 s).
 void LfgBotGroupsOnSearch(Player* searcher);
 // A player invited a member of a listed bot group: they join, take the lead and the bots become their companions. False when the

@@ -29,6 +29,7 @@
 #include "SharedDefines.h"
 #include "SpellInfo.h"
 #include "SpellMgr.h"
+#include "Bot/Profession/ProfessionTactics.h"
 #include "UnitDefines.h"   // UNIT_NPC_FLAG_VENDOR / _REPAIR
 
 #include "World/WorldMetadata.h"
@@ -334,6 +335,20 @@ bool VendorVisitFire(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView cons
         return true;
     }
 
+    // ---- Phase 6a: the profession plan's vendor reagents (Bot/Profession/ProfessionTactics.h) ----
+    // The batch for the recipe the bot levels with, at the vendor the plan found stocking it (decided on the world thread).
+    if (!vv_bag_pressured)
+        for (auto const& b : s.raw().profession_plan.buys)
+        {
+            if (b.vendor != vv_npc->entry) continue;
+            if (ai.action_recently_tried(BotAI::ActionKind::ReagentBuy, uint64(b.item), now_ms)) continue;
+            emit.vendor_buy_by_entry(vv_npc->guid, b.item, b.count);
+            ai.note_action_retry(BotAI::ActionKind::ReagentBuy, uint64(b.item), now_ms);
+            ai.set_vendor_visit_phase(6, vv_npc_low, now_ms);
+            ai.set_last_rule_fired("idle:vendor_visit:plan_reagent");
+            return true;
+        }
+
     // ---- Phase 6: profession reagents ----
     const bool vv_has_reagent_need =
         !s.raw().spellbook.known_recipes.empty() && s.gold() >= 10000;
@@ -344,6 +359,7 @@ bool VendorVisitFire(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView cons
             RecipeMeta const* meta = FindRecipeMeta(spell_id);
             if (!meta) continue;
             if (s.is_skill_capped(meta->skill_line_id)) continue;
+            if (ProfessionTactics::IsAvoided(spell_id)) continue;   // never crafted for skill: no reagents for it either
             const RecipeColor c = ResolveRecipeColor(spell_id,
                 s.skill_value(meta->skill_line_id));
             if (c == RecipeColor::Gray || c == RecipeColor::Unknown) continue;

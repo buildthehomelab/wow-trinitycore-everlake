@@ -509,7 +509,7 @@ struct IntentVisitor
         return std::visit([&](auto const& op) -> Result {
             using T = std::decay_t<decltype(op)>;
             if      constexpr (std::is_same_v<T, BgQueueIntent>)              return api.bg_queue(op.battlemaster, op.bg_type_id, op.arena_type);
-            else if constexpr (std::is_same_v<T, BgLeaveIntent>)              return api.bg_leave();
+            else if constexpr (std::is_same_v<T, BgLeaveIntent>)              return api.bg_leave(op.no_deserter);
             else if constexpr (std::is_same_v<T, BgPortIntent>)               return api.bg_port(op.bg_type_id, op.accept);
             else if constexpr (std::is_same_v<T, LfgQueueIntent>)
             {

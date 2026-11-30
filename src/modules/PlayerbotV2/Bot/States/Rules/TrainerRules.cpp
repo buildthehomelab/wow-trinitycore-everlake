@@ -14,6 +14,7 @@
 #include "Bot/ClassTables.h"
 #include "GameTime.h"
 #include "UnitDefines.h"
+#include <cmath>
 
 namespace Playerbot {
 
@@ -60,6 +61,46 @@ bool TrainerFire(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView const&,B
     ai.note_action_retry(BotAI::ActionKind::TrainerLearn,
                          trainer->guid.GetCounter(), now_ms);
     ai.set_last_rule_fired("idle:trainer");
+    return true;
+}
+
+// ---------- idle:profession_trainer ----------
+// The last yards of a profession trainer trip (Bot/Profession/ProfessionTactics.h: the next rank at a skill cap, or new recipes):
+// the manual travel goal brings the bot within 50 y, this walks it to the trainer and trains there. Above the quest rules, which
+// would walk it off again the moment the travel goal clears.
+constexpr float kTripReach = 90.0f;
+
+bool ProfessionTrainerGate(BotSnapshotView const& s, BotAI&, GroupSnapshotView const&, uint32)
+{
+    auto const& pp = s.raw().profession_plan;
+    if (!pp.trip_valid || !s.is_alive() || s.in_combat()) return false;
+    float bx, by, bz; s.position(bx, by, bz);
+    return std::hypot(pp.trip_x - bx, pp.trip_y - by) <= kTripReach;
+}
+
+bool ProfessionTrainerFire(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView const&, BotIntentEmitter& emit, uint32)
+{
+    auto const& pp = s.raw().profession_plan;
+    float bx, by, bz; s.position(bx, by, bz);
+    // The trainer itself when it is in sight (it may stand a little off its spawn point), else its spawn point.
+    NearbyUnit const* npc = nullptr;
+    for (auto const& u : s.raw().combat.nearby_friends)
+        if (u.entry == pp.trip_entry) { npc = &u; break; }
+    float const tx = npc ? npc->x : pp.trip_x, ty = npc ? npc->y : pp.trip_y, tz = npc ? npc->z : pp.trip_z;
+    float const d = std::hypot(tx - bx, ty - by);
+    if (d > kTrainerInteract - 1.0f)
+    {
+        emit.move_to(tx, ty, tz, /*run*/ d > 15.0f);
+        ai.set_last_rule_fired("idle:profession_trainer");
+        return true;
+    }
+    if (!npc) return false;
+    const uint32 now_ms = GameTime::GetGameTimeMS();
+    if (ai.action_recently_tried(BotAI::ActionKind::TrainerLearn, npc->guid.GetCounter(), now_ms))
+        return true;   // trained: wait by it until the plan ends the trip (a few seconds)
+    emit.trainer_buy_all(npc->guid);
+    ai.note_action_retry(BotAI::ActionKind::TrainerLearn, npc->guid.GetCounter(), now_ms);
+    ai.set_last_rule_fired("idle:profession_trainer");
     return true;
 }
 
@@ -110,6 +151,15 @@ void RegisterTrainerRules(IdleRuleRegistry& r)
         rule.priority = 230;
         rule.gate     = &TrainerGate;
         rule.fire     = &TrainerFire;
+        r.register_rule(std::move(rule));
+    }
+    {
+        // Above the quest rules (696-703) and the abandon rule (730), below the escort (740) and survival.
+        IdleRule rule;
+        rule.name     = "idle:profession_trainer";
+        rule.priority = 735;
+        rule.gate     = &ProfessionTrainerGate;
+        rule.fire     = &ProfessionTrainerFire;
         r.register_rule(std::move(rule));
     }
     {

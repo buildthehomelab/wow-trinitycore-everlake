@@ -6049,6 +6049,9 @@ std::shared_ptr<BotSnapshot const> BotSnapshotBuilder::Build(Player* p, BotAI* b
             e.source_item_id = im.source_item_id;
             e.unachievable   = im.unachievable;
             e.unturnable     = im.unturnable;
+            // Quest tactics (per bot: whether it has a group): a `skip` quest, and a group quest held by a bot alone.
+            e.tactic_skip        = e.state == 0 && QuestTactics::Skipped(qid);   // a finished one is still handed in
+            e.tactic_solo_leaves = e.state == 0 && QuestTactics::SoloBotLeaves(p, sObjectMgr->GetQuestTemplate(qid));
             e.ender_resolved = im.ender_resolved;
             e.ender_map_id   = im.ender_map_id;
             e.ender_x        = im.ender_x;
@@ -6236,6 +6239,10 @@ std::shared_ptr<BotSnapshot const> BotSnapshotBuilder::Build(Player* p, BotAI* b
             // Only the bot's OWN drop counts here: the other bots' drops (QuestGoalMemory) are about starting a quest, and with them
             // a bot halfway through a quest stopped working on it as soon as two others somewhere had given up on theirs.
             if (bot_ai && bot_ai->quest_blacklisted(q.quest_id, now_ms, /*fleet_memory*/ false))
+                continue;
+            // Quest tactics: a `skip` quest is not worked on, and a bot alone leaves a group quest (idle:quest_abandon_unachievable
+            // drops it).
+            if (q.tactic_skip || q.tactic_solo_leaves)
                 continue;
             // Level gate: skip a quest the bot is too LOW-level to actually do.
             // A bot force-granted a quest far above its level (verified live: L4
@@ -8175,8 +8182,24 @@ std::shared_ptr<BotSnapshot const> BotSnapshotBuilder::Build(Player* p, BotAI* b
             {
                 if (!go) continue;
                 const uint8 t = uint8(go->GetGoType());
+                // Classic herbs and veins are chests locked by Herbalism / Mining (the 30y scan's gather_skill): kept too, or
+                // the long-range seek (idle:wander_to_node) never saw one on this realm.
+                uint16 ext_skill = 0, ext_req = 0;
+                if (t == GAMEOBJECT_TYPE_CHEST)
+                    if (LockEntry const* lock = sLockStore.LookupEntry(go->GetGOInfo()->GetLockId()))
+                        for (uint8 li = 0; li < MAX_LOCK_CASE; ++li)
+                        {
+                            if (lock->Type[li] != LOCK_KEY_SKILL) continue;
+                            SkillType const sk = SkillByLockType(LockType(lock->Index[li]));
+                            if (sk != SKILL_HERBALISM && sk != SKILL_MINING) continue;
+                            if (!p->HasSkill(sk)) break;   // a vein for a bot without Mining is no node
+                            ext_skill = uint16(sk);
+                            ext_req   = lock->Skill[li];
+                            break;
+                        }
                 if (t != GAMEOBJECT_TYPE_GATHERING_NODE &&
-                    t != GAMEOBJECT_TYPE_FISHINGHOLE) continue;
+                    t != GAMEOBJECT_TYPE_FISHINGHOLE && ext_skill == 0) continue;
+                if (ext_skill != 0 && !(go->isSpawned() && go->getLootState() == GO_READY)) continue;
                 if (ext_seen.count(go->GetGUID())) continue;
                 const float dx = go->GetPositionX() - p->GetPositionX();
                 const float dy = go->GetPositionY() - p->GetPositionY();
@@ -8195,6 +8218,18 @@ std::shared_ptr<BotSnapshot const> BotSnapshotBuilder::Build(Player* p, BotAI* b
                 n.x = go->GetPositionX();
                 n.y = go->GetPositionY();
                 n.z = go->GetPositionZ();
+                if (n.go_type == GAMEOBJECT_TYPE_CHEST)
+                    if (LockEntry const* lock = sLockStore.LookupEntry(go->GetGOInfo()->GetLockId()))
+                        for (uint8 li = 0; li < MAX_LOCK_CASE; ++li)
+                        {
+                            if (lock->Type[li] != LOCK_KEY_SKILL) continue;
+                            SkillType const sk = SkillByLockType(LockType(lock->Index[li]));
+                            if (sk != SKILL_HERBALISM && sk != SKILL_MINING) continue;
+                            n.gather_skill = uint16(sk);
+                            n.gather_req   = lock->Skill[li];
+                            n.gather_ready = true;   // the filter above kept only spawned, ready nodes
+                            break;
+                        }
                 snap->world_objects.nearby_objects.push_back(n);
             }
         }
@@ -8654,6 +8689,7 @@ std::shared_ptr<BotSnapshot const> BotSnapshotBuilder::Build(Player* p, BotAI* b
         for (auto const& q : snap->quest_log.quests)
         {
             if (q.state == 1) continue;          // turn-in pending
+            if (q.tactic_skip || q.tactic_solo_leaves) continue;   // quest tactics: not worked on (see the picker)
             // SEQUENCED-objective tracking. The picker logic at
             // BotSnapshotBuilder.cpp:2640-2710 already respects
             // QUEST_OBJECTIVE_FLAG_SEQUENCED — a SEQUENCED objective with
@@ -9089,6 +9125,9 @@ std::shared_ptr<BotSnapshot const> BotSnapshotBuilder::Build(Player* p, BotAI* b
                 //  - Classic: grey for a solo bot (level-dependent, so not
                 //    cached as impossible; re-checked every snapshot for free).
                 if (QuestGreyForSoloBot(p, q)) continue;
+                //  - quest tactics: a `skip` quest, or a group quest for a bot
+                //    alone (silent: not a refusal worth a log line).
+                if (QuestTactics::Skipped(qid) || QuestTactics::SoloBotLeaves(p, q)) continue;
                 // Bot-side profession gate — diagnostic split-out. The actual
                 // skip decision is made by the shared BotCanStillTakeQuestForHub
                 // predicate below (which applies the SAME GetSkillValue==0 gate),
@@ -9307,6 +9346,16 @@ std::shared_ptr<BotSnapshot const> BotSnapshotBuilder::Build(Player* p, BotAI* b
 
     // ---- Companion quest help (accept with / turn in with / share to / objects for the owner) ----
     CompanionQuest::BuildState(const_cast<Player*>(p), bot_ai, *snap);
+    // ---- Quest tactics (kill first / weaken then use an item) and the escort the bot walks with ----
+    QuestTactics::BuildState(const_cast<Player*>(p), bot_ai, *snap);
+    // ---- Profession plan (recipe to craft for skill, vendor reagents, trainer trip) ----
+    ProfessionTactics::BuildState(const_cast<Player*>(p), bot_ai, *snap);
+    // ---- World event visit (a share of the free bots go to the Faire, the festivals) ----
+    WorldEventTactics::BuildState(const_cast<Player*>(p), bot_ai, *snap);
+    // ---- World PvP zones (hotspot raids, town defence, Silithyst) ----
+    PvpZoneTactics::BuildState(const_cast<Player*>(p), bot_ai, *snap);
+    // ---- World bosses (wait by a living one, join once players fight it) ----
+    WorldBossTactics::BuildState(const_cast<Player*>(p), bot_ai, *snap);
 
     // ---- World-quest discovery index ----
     // Modern WoW (Legion+) tags repeatable end-game quests with
@@ -11648,6 +11697,10 @@ bool BotCanStillTakeQuestForHub(Player* p, uint32 questId)
     if (!q) return false;
     if (q->IsRepeatable()) return false;
     if (QuestHasObjectiveBotCannotComplete(questId)) return false;
+    // Quest tactics (Bot/Quest/QuestTactics.h): a `skip` quest is never taken; a group quest (an elite camp) is left to bots in a
+    // group, so a hub holding only those is exhausted for a bot alone.
+    if (QuestTactics::Skipped(questId)) return false;
+    if (QuestTactics::SoloBotLeaves(p, q)) return false;
     // Bot must actually KNOW the required skill (value>0) — closes the
     // points==0 profession-quest hole the core CanTakeQuest leaves open (see
     // the offers builder's need_profession gate).
