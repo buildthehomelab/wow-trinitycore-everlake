@@ -18,6 +18,7 @@
 #include "Profession/ProfessionTactics.h"   // ProfessionPlanState (profession_plan)
 #include "World/WorldEventTactics.h"   // WorldEventVisitState (world_event)
 #include "World/PvpZoneTactics.h"      // PvpZoneState (pvp_zone)
+#include "World/WorldBossTactics.h"    // WorldBossVisitState (world_boss)
 #include <algorithm>
 #include <array>
 #include <string>
@@ -3042,6 +3043,8 @@ struct BotSnapshot
     // The world PvP zone tactics of the bot: a hotspot visit, the friendly town it stands in, Silithyst gathering. Built by
     // PvpZoneTactics::BuildState (Bot/World/PvpZoneTactics.h).
     PvpZoneState pvp_zone{};
+    // A living world boss the bot waits by (to join once players fight it). Built by WorldBossTactics::BuildState.
+    WorldBossVisitState world_boss{};
 
     // Open-gossip snapshot. When the bot has emitted interact_with_npc and
     // the server has populated PlayerTalkClass with a menu, the builder
@@ -3265,6 +3268,7 @@ struct BotSnapshot
         profession_plan.reset();
         world_event.reset();
         pvp_zone.reset();
+        world_boss.reset();
         gossip.reset();
         quest_discovery.reset();
         loot.reset();

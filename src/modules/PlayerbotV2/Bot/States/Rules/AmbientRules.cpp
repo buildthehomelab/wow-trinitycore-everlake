@@ -779,6 +779,7 @@ bool LeaveHotspotGate(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView con
     if (!s.is_alive() || s.in_combat() || s.is_casting() || s.raw().movement.is_mounted) return false;
     if (s.in_group() || s.is_in_dungeon() || s.in_battleground()) return false;
     if (ai.in_post_rescue_grace(now_ms) || ai.in_charter_grace(now_ms)) return false;
+    if (s.raw().world_boss.valid) return false;   // waiting by a world boss: the boss's ground keeps every other bot out, not this one
     float bx, by, bz; s.position(bx, by, bz);
     return ::Playerbot::DeathHotspots::Instance().Dangerous(s.map_id(), bx, by, uint8(s.level()),
                                                             uint64(GameTime::GetGameTime()));
@@ -2556,6 +2557,58 @@ bool SilithystFire(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView const&
     return States::ChunkedWalkToward(s, ai, emit, pz.sil_sx, pz.sil_sy, pz.sil_sz, "idle:silithyst", now_ms);
 }
 
+// ---------- idle:world_boss_watch / idle:world_boss_join ----------
+// A free world bot waiting by a living world boss (Bot/World/WorldBossTactics.h: Azuregos, Kazzak, the Dragons of Nightmare) stands
+// at its waiting place, well outside the boss's reach, and joins the fight once a real player is fighting it (the kill and its loot
+// are the players': a bot never pulls it). The fight is then the raid rules' and the bot's own.
+bool WorldBossWatchGate(BotSnapshotView const& s, BotAI&, GroupSnapshotView const&, uint32)
+{
+    auto const& wb = s.raw().world_boss;
+    if (!wb.valid || !s.is_alive() || s.in_combat() || s.map_id() != wb.map) return false;
+    if (!wb.arrived && s.raw().quest_log.objective_is_relocation) return false;
+    if (s.hp_pct() < 70) return false;
+    if (s.max_power(0 /*POWER_MANA*/) > 0 && s.power_pct(0) < 50) return false;
+    float bx, by, bz; s.position(bx, by, bz);
+    return std::hypot(wb.x - bx, wb.y - by) <= 150.0f && std::fabs(wb.z - bz) < 40.0f;
+}
+
+bool WorldBossWatchFire(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView const&, BotIntentEmitter& emit, uint32 now_ms)
+{
+    auto const& wb = s.raw().world_boss;
+    float bx, by, bz; s.position(bx, by, bz);
+    ai.set_last_rule_fired("idle:world_boss_watch");
+    float const d = std::hypot(wb.x - bx, wb.y - by);
+    if (d > wb.radius)
+        return emit.move_to(wb.x, wb.y, wb.z, /*run*/ d > 30.0f);
+    // There: it turns to watch the boss now and then, as the players waiting do (one try key per 30 s slot).
+    uint64 const key = (uint64(2) << 40) | (uint64(now_ms / 30000u) << 16) | (wb.entry & 0xFFFFu);
+    if (!ai.action_recently_tried(BotAI::ActionKind::WanderToNode, key, now_ms))
+    {
+        emit.face_target(wb.boss);
+        ai.note_action_retry(BotAI::ActionKind::WanderToNode, key, now_ms);
+    }
+    return true;
+}
+
+bool WorldBossJoinGate(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView const&, uint32 now_ms)
+{
+    auto const& wb = s.raw().world_boss;
+    if (!wb.valid || !wb.arrived || !wb.engaged || wb.boss.IsEmpty()) return false;
+    if (!s.is_alive() || s.in_combat() || s.is_casting() || s.in_group() || s.has_owner_character() || s.hp_pct() < 60) return false;
+    if (ai.start_attack_recently_refused(wb.boss.GetCounter(), now_ms)) return false;
+    float bx, by, bz; s.position(bx, by, bz);
+    return s.map_id() == wb.map && std::hypot(wb.bx - bx, wb.by - by) <= 150.0f;
+}
+
+bool WorldBossJoinFire(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView const&, BotIntentEmitter& emit, uint32)
+{
+    auto const& wb = s.raw().world_boss;
+    if (!emit.start_attack(wb.boss)) return false;
+    ai.set_last_rule_fired("idle:world_boss_join");
+    TC_LOG_INFO("playerbot.v2", "[world_boss] {} lvl={} joins the players on boss {}", s.name(), uint32(s.level()), wb.entry);
+    return true;
+}
+
 } // anonymous namespace
 
 void RegisterAmbientRules(IdleRuleRegistry& r)
@@ -2574,6 +2627,24 @@ void RegisterAmbientRules(IdleRuleRegistry& r)
         rule.priority = 698;   // just under the world event linger (699)
         rule.gate     = &PvpHotspotLingerGate;
         rule.fire     = &PvpHotspotLingerFire;
+        r.register_rule(std::move(rule));
+    }
+    {
+        IdleRule rule;
+        rule.name     = "idle:world_boss_join";
+        rule.priority = 701;   // under the PvP fights (702-705): the boss fight of the players nearby
+        rule.min_interval_ms = 1000;
+        rule.gate     = &WorldBossJoinGate;
+        rule.fire     = &WorldBossJoinFire;
+        r.register_rule(std::move(rule));
+    }
+    {
+        IdleRule rule;
+        rule.name     = "idle:world_boss_watch";
+        rule.priority = 699;   // with the world event linger (a bot is never on both): over the quest pursuit (698), or it walks off
+        rule.min_interval_ms = 2000;
+        rule.gate     = &WorldBossWatchGate;
+        rule.fire     = &WorldBossWatchFire;
         r.register_rule(std::move(rule));
     }
     {

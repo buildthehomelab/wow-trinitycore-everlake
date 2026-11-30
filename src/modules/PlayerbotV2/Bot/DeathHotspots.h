@@ -37,10 +37,27 @@ public:
         if (q.size() > 64) q.pop_front();
     }
 
-    // True when (x,y) lies in a hotspot whose strongest recent killer is more than kLevelMargin levels above the bot.
+    // A place that is dangerous while something stands there (a world boss: Bot/World/WorldBossTactics.h): within `radius` of (x,y),
+    // bots under `safe_level` are kept out. `key` names it, so the same caller moves or clears it. World thread.
+    void SetZone(uint64 key, uint32 map, float x, float y, float radius, uint8 safe_level)
+    {
+        std::lock_guard<std::mutex> lk(mtx_);
+        zones_[key] = Zone{ map, x, y, radius, safe_level };
+    }
+    void ClearZone(uint64 key)
+    {
+        std::lock_guard<std::mutex> lk(mtx_);
+        zones_.erase(key);
+    }
+
+    // True when (x,y) lies in a hotspot whose strongest recent killer is more than kLevelMargin levels above the bot, or in a zone
+    // (SetZone) the bot is under the level for.
     bool Dangerous(uint32 map, float x, float y, uint8 bot_level, uint64 now_s)
     {
         std::lock_guard<std::mutex> lk(mtx_);
+        for (auto const& [key, z] : zones_)
+            if (z.map == map && bot_level < z.safe_level && std::hypot(x - z.x, y - z.y) <= z.radius)
+                return true;
         auto it = cells_.find(Key(map, x, y));
         if (it == cells_.end()) return false;
         Prune(it->second, now_s);
@@ -52,6 +69,7 @@ public:
 
 private:
     struct Death { uint64 at_s; uint8 killer_level; };
+    struct Zone { uint32 map; float x, y, radius; uint8 safe_level; };
 
     static uint64 Key(uint32 map, float x, float y)
     {
@@ -66,6 +84,7 @@ private:
 
     std::mutex mtx_;
     std::unordered_map<uint64, std::deque<Death>> cells_;
+    std::unordered_map<uint64, Zone> zones_;
 };
 
 } // namespace Playerbot

@@ -72,6 +72,7 @@
 #include "Fleet/QueueTactics.h"
 #include "Bot/World/WorldEventTactics.h"
 #include "Bot/World/PvpZoneTactics.h"
+#include "Bot/World/WorldBossTactics.h"
 #include "Api/BotLanguage.h"
 #include "Chat.h"
 #include "Bot/BotIntent.h"
@@ -955,6 +956,8 @@ void Module::Init()
     WorldEventTactics::Load();
     // World PvP zone tactics (shared DB, migration 0085).
     PvpZoneTactics::Load();
+    // World boss tactics (shared DB, migration 0086).
+    WorldBossTactics::Load();
     // Which language each player reads the bots' replies in (Api/BotLanguage.h).
     BotLanguage::Load();
 
@@ -1893,6 +1896,16 @@ void Module::OnWorldUpdate(std::chrono::milliseconds diff)
         {
             last_ping_tick = total;
             BotPings::Tick(GameTime::GetGameTimeMS());
+        }
+    }
+    {
+        // The world bosses: which are up, the ground the low bots keep out of, the "X is up" in General (Bot/World/WorldBossTactics.h).
+        // Here, after the maps updated, so no map thread touches the bosses meanwhile.
+        static std::chrono::milliseconds last_boss_tick{0};
+        if (total - last_boss_tick >= std::chrono::milliseconds(5000))
+        {
+            last_boss_tick = total;
+            WorldBossTactics::Tick(GameTime::GetGameTimeMS());
         }
     }
     {
