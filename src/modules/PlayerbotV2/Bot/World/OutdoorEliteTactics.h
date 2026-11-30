@@ -14,6 +14,13 @@
 //             (idle:outdoor_elite_pull); while they are fewer, one asks for more in General with `note` ({need} = how many are still
 //             wanted), at most every 10 minutes. A real player within 60 yards of it, or fighting it, keeps the pull his: the bots
 //             then help him once he is fighting it.
+//   rare      a rare or rare elite, creature `entry` (migration 0088). When it is seen up, a free world bot within 60 yards that
+//             it is an enemy to says so in General, once a spawn (`note` before a '|', else one of the usual lines; {name} and
+//             {area} are filled in). For 10 minutes after that it is left to the players. Then it is hunted as a group row is:
+//             `share` percent of the bots of [level_min, level_max] go, `size` of them pull it (1 for a plain rare: a bot alone
+//             takes it), and the call for more is `note` after the '|' (or the usual words). `share` 0 = only the callout (the
+//             tameable beasts: a hunter comes to tame them). A rare elite is also stepped away from, as a wanderer, by a bot alone
+//             of level_max or under that is not hunting it. A bot leaves a rare of its own side alone.
 // A bot with an owner, in a group, in an instance or a battleground does none of it (a player's companions do as their owner does).
 
 #pragma once
