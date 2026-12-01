@@ -6,6 +6,7 @@
 #include "Bot/ChannelChat.h"
 #include "Bot/DeathHotspots.h"
 #include "Bot/BotRegistry.h"
+#include "Fleet/OwnerRegistry.h"
 #include "Services.h"
 
 #include "Config.h"
@@ -19,10 +20,12 @@
 #include "ObjectMgr.h"
 #include "Player.h"
 #include "SharedDefines.h"
+#include "World.h"
 #include "StringFormat.h"
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <list>
 #include <memory>
 #include <mutex>
@@ -52,13 +55,19 @@ struct Row
     uint32 size = 3;
     uint32 value = 0;
     std::string note;
-    std::vector<Spawn> spawns;   // wanderer and group rows
+    // A rare (kind `rare`, kept with the group rows): what is said when it is seen up, and when more are wanted.
+    bool   rare = false;
+    bool   rare_elite = false;
+    std::string spot, lfg;
+    uint32 faction = 0;          // the creature's faction template: a bot it is friendly to leaves it be (0 = hostile to all)
+    std::vector<Spawn> spawns;   // wanderer, group and rare rows
 };
 
 struct Table
 {
     std::vector<Row> areas, wanderers, groups;
     std::size_t rows = 0;
+    std::size_t rares = 0;
 };
 
 // What Tick saw.
@@ -68,6 +77,7 @@ struct LiveWanderer
     uint32 map = 0;
     float  x = 0.f, y = 0.f, z = 0.f, radius = 0.f;
     uint8  safe_level = 0;
+    uint32 faction = 0;
 };
 struct LiveGroup
 {
@@ -79,6 +89,8 @@ struct LiveGroup
     float  x = 0.f, y = 0.f, z = 0.f;
     bool   engaged = false;      // a real player fights it
     bool   pull = false;         // the bots waiting by it pull it now
+    bool   held = false;         // a rare just seen up: left to the players a while (no bot sets off for it yet)
+    uint32 faction = 0;
 };
 struct Live
 {
@@ -123,6 +135,9 @@ bool IsBot(ObjectGuid const& g)
 constexpr uint32 kSeenMs = 15000;                // a waiter not built for this long (logged out, unloaded) no longer counts
 constexpr uint32 kCalloutEveryMs = 10u * 60u * 1000u;
 constexpr uint32 kDoneMs = 6u * 3600u * 1000u;
+constexpr uint32 kRareHoldMs = 10u * 60u * 1000u;   // a rare is the players' for this long after it is seen up (the callout's time)
+constexpr uint32 kRareForgetMs = 30u * 60u * 1000u;
+constexpr float  kRareDodge = 35.f;                // how near a rare elite comes before a bot under its level steps away
 
 struct BotVisit
 {
@@ -143,13 +158,47 @@ std::unordered_map<uint64, BotVisit>  g_bots;
 std::unordered_map<ObjectGuid::LowType, uint32> g_pull_until;   // spawn -> ms: the waiters pull it
 std::unordered_map<ObjectGuid::LowType, uint32> g_last_call;    // spawn -> ms of the last call for more
 std::unordered_map<ObjectGuid::LowType, uint32> g_pull_rest;    // spawn -> ms: a pull ran out without a kill, no new one before then
+// A rare's spawn, while it lives (its grid may unload and load again with a new creature): kept until it is seen dead or not seen
+// for kRareForgetMs.
+std::unordered_map<ObjectGuid::LowType, uint32> g_first_up;     // rare spawn -> ms it was first seen up this time
+std::unordered_map<ObjectGuid::LowType, uint32> g_rare_seen;    // rare spawn -> ms it was last seen up
+std::unordered_set<ObjectGuid::LowType>         g_spotted;      // the rare spawns called out in General (once a life)
+
+void Fill(std::string& text, std::string const& tag, std::string const& value)
+{
+    for (std::size_t p = text.find(tag); p != std::string::npos; p = text.find(tag, p + value.size()))
+        text.replace(p, tag.size(), value);
+}
 
 std::string WithNeed(std::string text, uint32 need)
 {
-    std::string const tag = "{need}";
-    for (std::size_t p = text.find(tag); p != std::string::npos; p = text.find(tag, p))
-        text.replace(p, tag.size(), std::to_string(need));
+    Fill(text, "{need}", std::to_string(need));
     return text;
+}
+
+// The words for a rare: the row's own, or one of these. {name} its name, {area} where it is, {need} how many more are wanted.
+char const* const kSpotWords[] = {
+    "{name} is up at {area}",
+    "rare {name} spotted near {area}",
+    "{name} up in {area} if anyone wants it",
+    "heads up, {name} at {area}",
+};
+char const* const kLfgWords[] = {
+    "LF{need}M {name} at {area}",
+    "anyone for {name}? at {area}, need {need} more",
+    "{need} more for {name} at {area}?",
+};
+
+std::string RareText(std::string const& own, char const* const* words, std::size_t n, Creature const* c, uint32 need)
+{
+    std::string text = !own.empty() ? own : std::string(words[urand(0, uint32(n) - 1)]);
+    std::string area = "here";
+    if (AreaTableEntry const* a = sAreaTableStore.LookupEntry(c->GetAreaId()))
+        if (char const* nm = a->AreaName[sWorld->GetDefaultDbcLocale()]; nm && *nm)
+            area = nm;
+    Fill(text, "{name}", c->GetName());
+    Fill(text, "{area}", area);
+    return WithNeed(std::move(text), need);
 }
 
 } // namespace
@@ -186,6 +235,23 @@ void Load()
                 t->wanderers.push_back(std::move(r));
             else if (kind == "group")
                 t->groups.push_back(std::move(r));
+            else if (kind == "rare")
+            {
+                CreatureTemplate const* ct = sObjectMgr->GetCreatureTemplate(r.entry);
+                if (!ct)
+                {
+                    TC_LOG_WARN("server.loading", "[PlayerbotV2] outdoor elite tactic {}: creature {} does not exist, row skipped.", r.id, r.entry);
+                    continue;
+                }
+                r.rare = true;
+                r.rare_elite = ct->Classification == CreatureClassifications::RareElite;
+                // `note` is "what is said when it is seen up|what is said when more are wanted"; empty = the usual words.
+                std::size_t const bar = r.note.find('|');
+                r.spot = r.note.substr(0, bar);
+                r.lfg = bar == std::string::npos ? std::string() : r.note.substr(bar + 1);
+                t->groups.push_back(std::move(r));
+                ++t->rares;
+            }
             else
             {
                 TC_LOG_WARN("server.loading", "[PlayerbotV2] outdoor elite tactic {}: kind '{}' is not understood, row skipped.", r.id, kind);
@@ -209,11 +275,15 @@ void Load()
         for (auto it = rows->begin(); it != rows->end();)
         {
             it->spawns = spawns[it->entry];
+            if (CreatureTemplate const* ct = sObjectMgr->GetCreatureTemplate(it->entry))
+                it->faction = ct->faction;
             if (it->spawns.empty())
             {
                 TC_LOG_WARN("server.loading", "[PlayerbotV2] outdoor elite tactic {}: creature {} has no open-world spawn, row skipped.",
                             it->id, it->entry);
                 --t->rows;
+                if (it->rare)
+                    --t->rares;
                 it = rows->erase(it);
             }
             else
@@ -230,13 +300,13 @@ void Load()
         g_area_keys.push_back(AreaKey(r.id));
     }
 
-    std::size_t const n = t->rows, na = t->areas.size(), nw = t->wanderers.size(), ng = t->groups.size();
+    std::size_t const n = t->rows, na = t->areas.size(), nw = t->wanderers.size(), nr = t->rares, ng = t->groups.size() - t->rares;
     {
         std::lock_guard<std::mutex> lock(g_mtx);
         g_table = std::move(t);
     }
-    TC_LOG_INFO("server.loading", "[PlayerbotV2] Loaded {} outdoor elite tactic row(s) for the bots ({} areas, {} wanderers, {} group elites).",
-                n, na, nw, ng);
+    TC_LOG_INFO("server.loading", "[PlayerbotV2] Loaded {} outdoor elite tactic row(s) for the bots ({} areas, {} wanderers, {} group elites, "
+                "{} rares).", n, na, nw, ng, nr);
 }
 
 std::size_t Count()
@@ -268,7 +338,7 @@ void Tick(uint32 now_ms)
             if (!c)
                 continue;
             live->wanderers.push_back(LiveWanderer{ r.entry, sp.map, c->GetPositionX(), c->GetPositionY(), c->GetPositionZ(), r.radius,
-                                                    r.level_min });
+                                                    r.level_min, 0 });   // dodged whatever its faction, as before
         }
 
     // Who waits by which group elite (arrived, seen lately).
@@ -289,7 +359,16 @@ void Tick(uint32 now_ms)
                 continue;
             Creature* c = living(map, sp.id);
             if (!c)
+            {
+                if (r.rare && map->GetCreatureRespawnTime(sp.id) > 0)
+                {
+                    // Dead (its respawn is set): the next life is a new rare - a new callout, a new hold.
+                    g_first_up.erase(sp.id);
+                    g_rare_seen.erase(sp.id);
+                    g_spotted.erase(sp.id);
+                }
                 continue;   // dead, or its grid unloaded (nobody near: no bot is waiting there either)
+            }
             up.insert(sp.id);
             LiveGroup l;
             l.row = r.id;
@@ -300,6 +379,37 @@ void Tick(uint32 now_ms)
             l.x = c->GetPositionX();
             l.y = c->GetPositionY();
             l.z = c->GetPositionZ();
+            l.faction = r.faction;
+            if (r.rare)
+            {
+                g_rare_seen[sp.id] = now_ms;
+                uint32 const first = g_first_up.emplace(sp.id, now_ms).first->second;
+                l.held = Before(now_ms, first + kRareHoldMs);
+                // A rare elite walks where it likes: a bot under its level steps out of its way, as from a roaming elite. Under the
+                // level = up to the top of the hunters' range (the bots that come for it do not run from it).
+                if (r.rare_elite)
+                    live->wanderers.push_back(LiveWanderer{ r.entry, sp.map, l.x, l.y, l.z, kRareDodge,
+                                                            uint8(std::min<uint32>(uint32(r.level_max) + 1, 255)), r.faction });
+                // Seen up: a free world bot near it, of a side it is an enemy to, tells the zone (once a creature; none near: next time).
+                if (!g_spotted.count(sp.id))
+                {
+                    std::list<Player*> near;
+                    c->GetPlayerListInGrid(near, 60.f);
+                    for (Player* p : near)
+                    {
+                        if (!p || !IsBot(p->GetGUID()) || p->GetGroup() || !p->IsAlive() || !p->IsValidAttackTarget(c))
+                            continue;
+                        if (Services::Owners().OwnerCharacter(BotId(p->GetGUID().GetCounter())))
+                            continue;   // a companion: its owner speaks for the group
+                        ::Playerbot::V2::ChannelChat::Post(BotId(p->GetGUID().GetCounter()), 1,
+                                                           RareText(r.spot, kSpotWords, std::size(kSpotWords), c, 0),
+                                                           GameTime::GetGameTimeMS() + urand(2000, 8000));
+                        g_spotted.insert(sp.id);
+                        TC_LOG_INFO("playerbot.v2", "[outdoor_elite] {} calls out rare {} ({}).", p->GetName(), c->GetName(), r.entry);
+                        break;
+                    }
+                }
+            }
             if (c->IsInCombat())
             {
                 Unit const* v = c->GetVictim();
@@ -335,7 +445,7 @@ void Tick(uint32 now_ms)
             }
             auto const rest = g_pull_rest.find(sp.id);
             bool const resting = rest != g_pull_rest.end() && Before(now_ms, rest->second);
-            if (pu == g_pull_until.end() && !c->IsInCombat() && w.size() >= r.size && !resting)
+            if (pu == g_pull_until.end() && !c->IsInCombat() && w.size() >= r.size && !resting && !l.held)
             {
                 if (!player_near)
                 {
@@ -348,13 +458,15 @@ void Tick(uint32 now_ms)
             l.pull = pu != g_pull_until.end();
 
             // Short of a group: one of the waiters asks for more in General, now and then.
-            if (!l.pull && !l.engaged && !w.empty() && w.size() < r.size && !r.note.empty())
+            if (!l.pull && !l.engaged && !w.empty() && w.size() < r.size && (r.rare || !r.note.empty()))
             {
                 auto lc = g_last_call.find(sp.id);
                 if (lc == g_last_call.end() || !Before(now_ms, lc->second + kCalloutEveryMs))
                 {
                     uint64 const who = w[urand(0, uint32(w.size()) - 1)];
-                    ::Playerbot::V2::ChannelChat::Post(BotId(who), 1, WithNeed(r.note, r.size - uint32(w.size())),
+                    uint32 const need = r.size - uint32(w.size());
+                    ::Playerbot::V2::ChannelChat::Post(BotId(who), 1,
+                                                       r.rare ? RareText(r.lfg, kLfgWords, std::size(kLfgWords), c, need) : WithNeed(r.note, need),
                                                        GameTime::GetGameTimeMS() + urand(1000, 6000));
                     g_last_call[sp.id] = now_ms;
                 }
@@ -368,6 +480,18 @@ void Tick(uint32 now_ms)
         it = up.count(it->first) && Before(now_ms, it->second) ? std::next(it) : g_pull_rest.erase(it);
     for (auto it = g_last_call.begin(); it != g_last_call.end();)
         it = up.count(it->first) || Before(now_ms, it->second + kCalloutEveryMs) ? std::next(it) : g_last_call.erase(it);
+    // A rare not seen for a long while (its grid unloaded, or the row went): forget it.
+    for (auto it = g_rare_seen.begin(); it != g_rare_seen.end();)
+    {
+        if (Before(now_ms, it->second + kRareForgetMs))
+        {
+            ++it;
+            continue;
+        }
+        g_first_up.erase(it->first);
+        g_spotted.erase(it->first);
+        it = g_rare_seen.erase(it);
+    }
 
     std::lock_guard<std::mutex> lock(g_mtx);
     g_live = std::move(live);
@@ -389,6 +513,18 @@ void BuildState(Player* bot, BotAI* ai, BotSnapshot& snap)
     uint8 const level = bot->GetLevel();
     uint32 const map_id = bot->GetMapId();
     float const bx = bot->GetPositionX(), by = bot->GetPositionY(), bz = bot->GetPositionZ();
+    // A creature of this faction template: one the bot may fight (not friendly to it), one that comes for it (hostile).
+    FactionTemplateEntry const* const own = bot->GetFactionTemplateEntry();
+    auto may_fight = [&](uint32 faction)
+    {
+        FactionTemplateEntry const* f = faction ? sFactionTemplateStore.LookupEntry(faction) : nullptr;
+        return !f || !own || !f->IsFriendlyTo(own);
+    };
+    auto hostile = [&](uint32 faction)
+    {
+        FactionTemplateEntry const* f = faction ? sFactionTemplateStore.LookupEntry(faction) : nullptr;
+        return !f || !own || f->IsHostileTo(own);
+    };
     auto ground = [&](float x, float y, float z_hint)
     {
         float const gz = bot->GetMap()->GetHeight(bot->GetPhaseShift(), x, y, z_hint + 30.f, true, 100.f);
@@ -402,7 +538,7 @@ void BuildState(Player* bot, BotAI* ai, BotSnapshot& snap)
         float near_d = 0.f;
         for (LiveWanderer const& w : live->wanderers)
         {
-            if (w.map != map_id || level >= w.safe_level || std::fabs(w.z - bz) > 30.f)
+            if (w.map != map_id || level >= w.safe_level || std::fabs(w.z - bz) > 30.f || !hostile(w.faction))
                 continue;
             float const d = std::hypot(bx - w.x, by - w.y);
             if (d <= w.radius && (!near || d < near_d))
@@ -544,7 +680,7 @@ void BuildState(Player* bot, BotAI* ai, BotSnapshot& snap)
         float best_d = 0.f;
         for (LiveGroup const& l : live->groups)
         {
-            if (l.row != r.id || l.map != map_id || l.pull || l.engaged)
+            if (l.row != r.id || l.map != map_id || l.pull || l.engaged || l.held || !may_fight(l.faction))
                 continue;
             float const d = std::hypot(bx - l.x, by - l.y);
             if (d > float(r.value ? r.value : 600) || d < r.radius)
