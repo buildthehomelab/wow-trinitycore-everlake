@@ -165,7 +165,10 @@ bool WorldPvpAmbushFire(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView c
 {
     F::LiveWorldPvp const w = F::CurrentWorldPvp();
     uint64 const now_s = uint64(GameTime::GetGameTime());
-    uint32 const zone_pct = ::Playerbot::PvpZoneTactics::AttackPct(s.zone_id());   // the contested zones' own chance
+    uint32 zone_pct = ::Playerbot::PvpZoneTactics::AttackPct(s.zone_id());   // the contested zones' own chance
+    // On a tower it holds or takes (a pvp zone tactic `tower` row): every enemy there, or two sides sit on one banner and the bar stalls.
+    if (s.raw().pvp_zone.tower && s.raw().pvp_zone.hot_arrived)
+        zone_pct = 100;
     float bx, by, bz;
     s.position(bx, by, bz);
     NearbyUnit const* best = nullptr;
