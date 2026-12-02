@@ -100,7 +100,7 @@ class TC_GAME_API OutdoorPvPMgr
         OutdoorPvPMap m_OutdoorPvPMap;
 
         // Holds the outdoor PvP templates
-        OutdoorPvPScriptIds m_OutdoorMapIds = { 0, 530, 530, 530, 530, 1 };
+        OutdoorPvPScriptIds m_OutdoorMapIds = { 0, 530, 530, 530, 530, 1, 0 };
         OutdoorPvPScriptIds m_OutdoorPvPDatas = {};
 
         // update interval

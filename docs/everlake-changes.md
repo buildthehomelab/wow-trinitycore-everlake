@@ -228,3 +228,18 @@ battle/guardian elixirs), so a merge can bring them back silently.
 
 Check in game: Elixir of the Mongoose and Elixir of Ferocity up together give Mongoose's 25 Agility and Ferocity's 18
 Strength (not 43 Agility), and Scroll of Agility IV and Scroll of Strength IV stay up together.
+
+## Eastern Plaguelands towers (`outdoorpvp_ep`)
+
+TrinityCore master has no outdoor PvP script for the Eastern Plaguelands, so Everlake has its own: the 1.12 rewards for
+the four towers on the core's control zones (`src/server/scripts/OutdoorPvP/OutdoorPvPEP.*`,
+`sql/custom/world/2026_12_02_00_world_classic_eastern_plaguelands_towers.sql`). World states, Echoes of Lordaeron and
+the flight spells are the Forever client's. What live does was not known for the following, so they are choices: the
+patrol's start formation and 15 minute respawn, and no honor for taking a tower. A tower's state is not saved over a
+restart.
+
+| Hook | Where | What breaks if it goes |
+|---|---|---|
+| `OUTDOOR_PVP_EP` | `OutdoorPvPTypes` in `OutdoorPvP.h`, and its map (0) in `m_OutdoorMapIds`, `OutdoorPvPMgr.h` | **Silent:** taking a tower only moves its bar. If upstream adds a type, this one and the `outdoorpvp_template` row (6) move together |
+| `AddSC_outdoorpvp_ep` | `OutdoorPvPScriptLoader.cpp` | **Silent**, as above |
+| Conditions on graveyard 927 and gossip menu 7379 | the SQL file | A reimport of `graveyard_zone` conditions opens the Crown Guard graveyard to both sides |

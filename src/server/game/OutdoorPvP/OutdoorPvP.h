@@ -32,6 +32,7 @@ enum OutdoorPvPTypes
     OUTDOOR_PVP_TF,
     OUTDOOR_PVP_ZM,
     OUTDOOR_PVP_SI,
+    OUTDOOR_PVP_EP,
 
     MAX_OUTDOORPVP_TYPES
 };
