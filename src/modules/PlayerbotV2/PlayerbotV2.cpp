@@ -1909,6 +1909,7 @@ void Module::OnWorldUpdate(std::chrono::milliseconds diff)
             last_boss_tick = total;
             WorldBossTactics::Tick(GameTime::GetGameTimeMS());
             OutdoorEliteTactics::Tick(GameTime::GetGameTimeMS());   // the roaming and group elites (Bot/World/OutdoorEliteTactics.h)
+            PvpZoneTactics::Tick(GameTime::GetGameTimeMS());        // the towers of world PvP (Bot/World/PvpZoneTactics.h)
         }
     }
     {

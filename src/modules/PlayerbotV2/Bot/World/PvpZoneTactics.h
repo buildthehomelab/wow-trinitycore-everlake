@@ -16,8 +16,16 @@
 //               level_min or more who are in the zone gather Silithyst from the geysers (and the mounds a carrier dropped) for
 //               `linger_min` minutes every 6 hours, and carry it to their team's turn-in, area trigger `value`
 //               (idle:silithyst). Any bot carrying Silithyst takes it home.
+//   tower       a tower of world PvP (migration 0089: the four of the Eastern Plaguelands): `value` is its banner, a control zone
+//               gameobject (whose spawn is where the tower is), `note` its name. `share` percent of the hunters of `team` and
+//               [level_min, level_max] in the zone take up tower duty for `linger_min` minutes of every 6 hours: they go to the
+//               tower their side needs most - one of their own being taken first, then the nearest their side does not hold in full -
+//               and stand within `radius` yards of the banner (idle:pvp_hotspot_linger), fighting the enemies who come
+//               (idle:world_pvp_ambush, which at a tower attacks every enemy it sees), until their side holds it in full and nobody is contesting it; then on to the next. At most
+//               5 bots of a side go to one tower (more do not take it faster). When enemies outnumber a side at a tower it holds, one
+//               of that side's tower bots calls for help in General (at most every 5 minutes a tower).
 //   note        `note` is said to the chat model of a bot in the zone (what a player knows about fighting there).
-// A bot with an owner, in a group or in an instance does none of it. Hotspots, town defence and Silithyst gathering only run with
+// A bot with an owner, in a group or in an instance does none of it. Hotspots, towers, town defence and Silithyst gathering only run with
 // world PvP on (Playerbot.World.Pvp.Enable on a PvP or free-for-all realm); a bot carrying Silithyst always takes it home.
 
 #pragma once
@@ -42,6 +50,7 @@ struct PvpZoneState
     uint32 hot_id = 0;           // the row id
     uint32 hot_map = 0;
     float  hot_x = 0.f, hot_y = 0.f, hot_z = 0.f, hot_radius = 0.f;
+    bool   tower = false;        // the hotspot is a tower the bot holds or takes (`tower` rows): it fights every enemy there
     // The friendly town the bot stands in (a defend row).
     bool   def_valid = false;
     float  def_x = 0.f, def_y = 0.f, def_z = 0.f, def_radius = 0.f;
@@ -68,6 +77,10 @@ std::size_t Count();
 uint32 AttackPct(uint32 zone);
 // The note rows of the zone, joined; empty when none. Thread-safe.
 std::string NoteFor(uint32 zone);
+
+// Look at the towers (who holds them, who is in them) and make the calls for help. World thread, between the map updates
+// (Module::OnWorldUpdate).
+void Tick(uint32 now_ms);
 
 // Fill snap.pvp_zone. From the snapshot build (reads the live bot and the objects near it, sets the bot's travel goal for a hotspot).
 void BuildState(Player* bot, BotAI* ai, BotSnapshot& snap);
