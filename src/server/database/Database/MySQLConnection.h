@@ -28,6 +28,7 @@
 #include <vector>
 
 class MySQLPreparedStatement;
+struct TransactionData;
 
 enum ConnectionFlags
 {
@@ -69,9 +70,9 @@ class TC_DATABASE_API MySQLConnection
         bool _Query(char const* sql, MySQLResult** pResult, MySQLField** pFields, uint64* pRowCount, uint32* pFieldCount);
         bool _Query(PreparedStatementBase* stmt, MySQLPreparedStatement** mysqlStmt, MySQLResult** pResult, uint64* pRowCount, uint32* pFieldCount);
 
-        void BeginTransaction();
+        bool BeginTransaction();
         void RollbackTransaction();
-        void CommitTransaction();
+        bool CommitTransaction();
         int ExecuteTransaction(std::shared_ptr<TransactionBase> transaction);
         size_t EscapeString(char* to, const char* from, size_t length);
         void Ping();
@@ -104,10 +105,15 @@ class TC_DATABASE_API MySQLConnection
     private:
         bool _HandleMySQLErrno(uint32 errNo, uint8 attempts = 15); // 45 s of 3 s retries: rides out a MySQL container restart, under the 60 s freeze detector
 
+        int TryExecuteTransaction(std::vector<TransactionData> const& queries, bool& commitSent);
+        int GetTransactionError();  //!< Last error code, never 0
+
         struct WorkerThread;
         std::unique_ptr<WorkerThread> m_workerThread;       //!< Core worker thread.
         MySQLHandle*          m_Mysql;                      //!< MySQL Handle.
         MySQLConnectionInfo const& m_connectionInfo;        //!< Connection info (used for logging)
+        bool                  m_inTransaction = false;      //!< Is ExecuteTransaction running statements? They are not retried one by one
+        bool                  m_transactionLost = false;    //!< Did the running transaction lose its connection?
         ConnectionFlags       m_connectionFlags;            //!< Connection flags (for preparing relevant statements)
         std::mutex            m_Mutex;
 
