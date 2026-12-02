@@ -235,7 +235,8 @@ TrinityCore master has no outdoor PvP script for the Eastern Plaguelands, so Eve
 the four towers on the core's control zones (`src/server/scripts/OutdoorPvP/OutdoorPvPEP.*`,
 `sql/custom/world/2026_12_02_00_world_classic_eastern_plaguelands_towers.sql`). World states, Echoes of Lordaeron and
 the flight spells are the Forever client's. What live does was not known for the following, so they are choices: the
-patrol's start formation and 15 minute respawn, and no honor for taking a tower. A tower's state is not saved over a
+patrol's start formation and 15 minute respawn, and no honor for taking a tower. `ControlZone` (`GameObject.cpp`) also
+clears `_contestedTriggered` on capture, so a tower held in full again can be contested again. A tower's state is not saved over a
 restart.
 
 | Hook | Where | What breaks if it goes |

@@ -692,9 +692,15 @@ public:
             TriggerEvent(_owner.GetGOInfo()->controlZone.NeutralEventAlliance);
 
         if (roundedValue == 100 && newControllingTeam == TEAM_ALLIANCE && assaultingTeam == TEAM_ALLIANCE)
+        {
+            _contestedTriggered = false;    // held in full again, the next attack contests it anew
             TriggerEvent(_owner.GetGOInfo()->controlZone.CaptureEventAlliance);
+        }
         else if (roundedValue == 0 && newControllingTeam == TEAM_HORDE && assaultingTeam == TEAM_HORDE)
+        {
+            _contestedTriggered = false;    // held in full again, the next attack contests it anew
             TriggerEvent(_owner.GetGOInfo()->controlZone.CaptureEventHorde);
+        }
 
         if (oldRoundedValue == 100 && assaultingTeam == TEAM_HORDE && !_contestedTriggered)
         {

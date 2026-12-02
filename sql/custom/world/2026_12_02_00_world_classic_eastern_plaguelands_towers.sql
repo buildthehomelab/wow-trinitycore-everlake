@@ -110,7 +110,7 @@ INSERT INTO `smart_scripts` (`entryorguid`, `source_type`, `id`, `link`, `event_
 (17209, 0, 5, 0, 61, 0, 100, 0, 0, 0, 0, 0, 134, 29994, 2, 0, 7, 'William Kielar - Linked - Invoker Cast Flight Path (Crown Guard Tower)');
 
 -- Eastwall patrol: says its line, rides to the Northpass Tower and stays there
-UPDATE `creature_template` SET `AIName` = '', `ScriptName` = 'npc_ep_eastwall_patrol_leader' WHERE `entry` IN (17635, 17995);
+UPDATE `creature_template` SET `AIName` = '', `ScriptName` = 'npc_ep_eastwall_patrol' WHERE `entry` IN (17635, 17647, 17995, 17996);
 DELETE FROM `creature_text` WHERE `CreatureID` IN (17635, 17995);
 INSERT INTO `creature_text` (`CreatureID`, `GroupID`, `ID`, `Text`, `Type`, `Language`, `Probability`, `Emote`, `Duration`, `Sound`, `BroadcastTextId`, `TextRange`, `comment`) VALUES
 (17635, 0, 0, 'The Northpass tower needs our aid!  Once again, let us charge and do proud our liege!', 12, 0, 100, 0, 0, 0, 14746, 0, 'Lordaeron Commander - Spawned'),
@@ -131,17 +131,9 @@ INSERT INTO `creature` (`guid`, `id`, `map`, `zoneId`, `areaId`, `spawnDifficult
 (84690014, 17996, 0, 139, 0, '0', 0, 0, 0, -1, 0, 0, 2516.494, -4742.579, 94.2171, 2.2712, 900, 0, 0, 100, 0, NULL, NULL, NULL, NULL, '', NULL, 0),
 (84690020, 17209, 0, 139, 0, '0', 0, 0, 0, -1, 0, 0, 2987.5, -3049.11, 120.126, 5.75959, 300, 0, 0, 100, 0, NULL, NULL, NULL, NULL, '', NULL, 0);
 DELETE FROM `creature_addon` WHERE `guid` BETWEEN 84690000 AND 84690020;
-INSERT INTO `creature_addon` (`guid`, `PathId`, `mount`) VALUES
-(84690000, 821763500, 2410),
-(84690001, 0, 2410),
-(84690002, 0, 2410),
-(84690003, 0, 2410),
-(84690004, 0, 2410),
-(84690010, 821763500, 10671),
-(84690011, 0, 10671),
-(84690012, 0, 10671),
-(84690013, 0, 10671),
-(84690014, 0, 10671);
+INSERT INTO `creature_addon` (`guid`, `PathId`) VALUES
+(84690000, 821763500),
+(84690010, 821763500);
 DELETE FROM `creature_formations` WHERE `leaderGUID` IN (84690000, 84690010);
 INSERT INTO `creature_formations` (`leaderGUID`, `memberGUID`, `dist`, `angle`, `groupAI`, `point_1`, `point_2`) VALUES
 (84690000, 84690000, 0, 0, 515, 0, 0),
@@ -155,11 +147,9 @@ INSERT INTO `creature_formations` (`leaderGUID`, `memberGUID`, `dist`, `angle`, 
 (84690010, 84690013, 8, 150, 515, 0, 0),
 (84690010, 84690014, 8, 210, 515, 0, 0);
 
--- Northpass Tower: Curing Shrine (Lordaeron's Blessing 30238), one for each side
-DELETE FROM `gameobject` WHERE `guid` IN (84690000, 84690001);
-INSERT INTO `gameobject` (`guid`, `id`, `map`, `zoneId`, `areaId`, `spawnDifficulties`, `phaseUseFlags`, `PhaseId`, `PhaseGroup`, `terrainSwapMap`, `position_x`, `position_y`, `position_z`, `orientation`, `rotation0`, `rotation1`, `rotation2`, `rotation3`, `spawntimesecs`, `animprogress`, `state`, `ScriptName`, `StringId`, `VerifiedBuild`) VALUES
-(84690000, 181682, 0, 139, 0, '0', 0, 0, 0, -1, 3167.72, -4355.91, 138.785, 1.69297, 0, 0, 0.748956, 0.66262, 180, 255, 1, '', NULL, 0),
-(84690001, 181955, 0, 139, 0, '0', 0, 0, 0, -1, 3167.72, -4355.91, 138.785, 1.69297, 0, 0, 0.748956, 0.66262, 180, 255, 1, '', NULL, 0);
+-- Northpass Tower: Curing Shrine (Lordaeron's Blessing 30238), one for each side. Both are in the world, with a negative respawn
+-- time (never shown unless something spawns them): the spawn groups take over
+UPDATE `gameobject` SET `spawntimesecs` = 180, `rotation0` = 0, `rotation1` = 0, `rotation2` = 0.748956, `rotation3` = 0.66262 WHERE `guid` IN (18168200, 18195500) AND `id` IN (181682, 181955);
 
 -- manual spawn groups, up while the side holds the tower
 DELETE FROM `spawn_group_template` WHERE `groupId` BETWEEN 139001 AND 139005;
@@ -171,8 +161,8 @@ INSERT INTO `spawn_group_template` (`groupId`, `groupName`, `groupFlags`) VALUES
 (139005, 'Eastern Plaguelands - Plaguewood Tower flight master', 4);
 DELETE FROM `spawn_group` WHERE `groupId` BETWEEN 139001 AND 139005;
 INSERT INTO `spawn_group` (`groupId`, `spawnType`, `spawnId`) VALUES
-(139001, 1, 84690000),
-(139002, 1, 84690001),
+(139001, 1, 18168200),
+(139002, 1, 18195500),
 (139003, 0, 84690000),
 (139003, 0, 84690001),
 (139003, 0, 84690002),

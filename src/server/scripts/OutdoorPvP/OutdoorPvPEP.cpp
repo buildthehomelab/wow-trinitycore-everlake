@@ -17,6 +17,7 @@
 
 #include "OutdoorPvPEP.h"
 #include "Creature.h"
+#include "CreatureGroups.h"
 #include "GameObject.h"
 #include "Map.h"
 #include "MotionMaster.h"
@@ -26,6 +27,7 @@
 #include "ScriptedCreature.h"
 #include "TaskScheduler.h"
 #include "WorldStatePackets.h"
+#include <algorithm>
 #include <cmath>
 #include <shared_mutex>
 #include <utility>
@@ -163,6 +165,9 @@ void OutdoorPvPEP::OnGameObjectCreate(GameObject* go)
         {
             // the bar is set in whole points: round so that the tower stays on its side of the neutral band
             TeamId owner = _towers[*tower].Owner;
+            // a contested bar must be able to reach its end again
+            if (_towers[*tower].State == EP_STATE_CONTESTED_A || _towers[*tower].State == EP_STATE_CONTESTED_H)
+                value = std::clamp(*value, 1.0f, 99.0f);
             bool const roundUp = owner == TEAM_ALLIANCE || (owner == TEAM_NEUTRAL && *value < 50.0f);
             go->HandleCustomTypeCommand(GameObjectType::SetControlZoneValue(uint32(roundUp ? std::ceil(*value) : std::floor(*value))));
         }
@@ -341,23 +346,38 @@ class OutdoorPvP_eastern_plaguelands : public OutdoorPvPScript
         }
 };
 
-// 17635 - Lordaeron Commander
-// 17995 - Lordaeron Veteran
-// Leads the Eastwall patrol to the Northpass Tower, where it dismounts and stays
-struct npc_ep_eastwall_patrol_leader : public ScriptedAI
+// 17635 - Lordaeron Commander, 17647 - Lordaeron Soldier
+// 17995 - Lordaeron Veteran, 17996 - Lordaeron Fighter
+// The Eastwall patrol: the leader takes its soldiers to the Northpass Tower, where they dismount and stay. A soldier that respawns
+// waits at Eastwall for its leader.
+struct npc_ep_eastwall_patrol : public ScriptedAI
 {
+    static constexpr uint32 NPC_COMMANDER = 17635;
+    static constexpr uint32 NPC_SOLDIER = 17647;
+    static constexpr uint32 NPC_VETERAN = 17995;
+    static constexpr uint32 NPC_FIGHTER = 17996;
+    static constexpr uint32 MOUNT_ALLIANCE = 2410;
+    static constexpr uint32 MOUNT_HORDE = 10671;
     static constexpr uint32 PATH_NORTHPASS = 821763500;
     static constexpr uint32 NODE_LAST = 38;
-    static constexpr uint32 NPC_LORDAERON_SOLDIER = 17647;
-    static constexpr uint32 NPC_LORDAERON_FIGHTER = 17996;
     static constexpr float WANDER_DISTANCE = 5.0f;
 
-    npc_ep_eastwall_patrol_leader(Creature* creature) : ScriptedAI(creature), _arrived(false) { }
+    npc_ep_eastwall_patrol(Creature* creature) : ScriptedAI(creature), _arrived(false) { }
 
     void JustAppeared() override
     {
         ScriptedAI::JustAppeared();
-        _scheduler.Schedule(2s, [this](TaskContext const& /*task*/) { Talk(0); });
+        me->setActive(true);        // the route crosses grids nobody may have loaded
+        MountUp();
+        if (IsLeader())
+            _scheduler.Schedule(2s, [this](TaskContext const& /*task*/) { Talk(0); });
+    }
+
+    void JustReachedHome() override
+    {
+        ScriptedAI::JustReachedHome();
+        if (!_arrived)
+            MountUp();
     }
 
     void WaypointReached(uint32 nodeId, uint32 pathId) override
@@ -365,23 +385,18 @@ struct npc_ep_eastwall_patrol_leader : public ScriptedAI
         if (pathId != PATH_NORTHPASS || nodeId != NODE_LAST || _arrived)
             return;
 
-        _arrived = true;
         // not from inside the waypoint generator's own update
         _scheduler.Schedule(1ms, [this](TaskContext const& /*task*/)
         {
-            me->SetHomePosition(me->GetPosition());
-            me->SetWanderDistance(WANDER_DISTANCE);
-            me->SetDefaultMovementType(RANDOM_MOTION_TYPE);
-            me->GetMotionMaster()->Initialize();
-            DismountPatrol();
-        });
-    }
+            std::vector<Creature*> members;
+            GetCreatureListWithEntryInGrid(members, me, me->GetEntry() == NPC_COMMANDER ? NPC_SOLDIER : NPC_FIGHTER, 100.0f);
+            for (Creature* member : members)
+                if (member->IsAlive() && member->GetFormation() && member->GetFormation() == me->GetFormation())
+                    if (npc_ep_eastwall_patrol* ai = CAST_AI(npc_ep_eastwall_patrol, member->AI()))
+                        ai->Arrive();
 
-    void JustReachedHome() override
-    {
-        ScriptedAI::JustReachedHome();
-        if (_arrived)
-            DismountPatrol();   // the mount of creature_addon is back after every fight
+            Arrive();
+        });
     }
 
     void UpdateAI(uint32 diff) override
@@ -391,16 +406,29 @@ struct npc_ep_eastwall_patrol_leader : public ScriptedAI
     }
 
 private:
-    void DismountPatrol()
+    bool IsLeader() const { return me->GetEntry() == NPC_COMMANDER || me->GetEntry() == NPC_VETERAN; }
+
+    void MountUp()
     {
+        me->Mount(me->GetEntry() == NPC_COMMANDER || me->GetEntry() == NPC_SOLDIER ? MOUNT_ALLIANCE : MOUNT_HORDE);
+    }
+
+    void Arrive()
+    {
+        if (_arrived)
+            return;
+
+        _arrived = true;
+        if (CreatureGroup* group = me->GetFormation())
+            sFormationMgr->RemoveCreatureFromGroup(group, me);
+
         me->Dismount();
-        for (uint32 entry : { NPC_LORDAERON_SOLDIER, NPC_LORDAERON_FIGHTER })
-        {
-            std::vector<Creature*> members;
-            GetCreatureListWithEntryInGrid(members, me, entry, 50.0f);
-            for (Creature* member : members)
-                member->Dismount();
-        }
+        me->SetHomePosition(me->GetPosition());
+        me->SetWanderDistance(WANDER_DISTANCE);
+        me->SetDefaultMovementType(RANDOM_MOTION_TYPE);
+        if (!me->IsInCombat())
+            me->GetMotionMaster()->Initialize();
+        me->setActive(false);
     }
 
     TaskScheduler _scheduler;
@@ -410,5 +438,5 @@ private:
 void AddSC_outdoorpvp_ep()
 {
     new OutdoorPvP_eastern_plaguelands();
-    RegisterCreatureAI(npc_ep_eastwall_patrol_leader);
+    RegisterCreatureAI(npc_ep_eastwall_patrol);
 }
