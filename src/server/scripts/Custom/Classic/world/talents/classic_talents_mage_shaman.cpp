@@ -327,7 +327,7 @@ class classic_spell_mage_fingers_of_frost : public AuraScript
 // 11185 - Improved Blizzard: "Adds a Chill effect to your Blizzard spell. This effect lowers the target's movement speed by 40%
 // for 1.5 sec." Blizzard (10, 6141, 8427, 10185-10187) ticks through classic_spell_ground_area_damage; this second script on the
 // same tick chills the enemies inside the Blizzard with 12484 (talent amount as the snare), which is a Chill effect for Fingers
-// of Frost: every chilled enemy rolls the talent's chance (it was one roll a tick). Forever ranks chill 15 / 25 / 40%;
+// of Frost, rolled once a wave however many enemies it chills (Blizzard, hotfix of 1 December 2026). Forever ranks chill 15 / 25 / 40%;
 // Forever.VanillaAoE = 1 chills the vanilla 30 / 50 / 65% (ClassicVanillaAoe.h).
 class classic_spell_mage_improved_blizzard : public AuraScript
 {
@@ -357,6 +357,7 @@ class classic_spell_mage_improved_blizzard : public AuraScript
         for (AreaTrigger* areaTrigger : caster->GetAreaTriggers(spellInfo->Id))
             targets.insert(areaTrigger->GetInsideUnits().begin(), areaTrigger->GetInsideUnits().end());
 
+        bool chilledAny = false;
         for (ObjectGuid const& guid : targets)
         {
             Unit* target = ObjectAccessor::GetUnit(*caster, guid);
@@ -364,10 +365,13 @@ class classic_spell_mage_improved_blizzard : public AuraScript
                 continue;
 
             caster->CastSpell(target, SPELL_MAGE_CHILLED, CastSpellExtraArgs(TRIGGERED_FULL_MASK).AddSpellBP0(chill));
-
-            // each chilled enemy rolls (wowsims/forever EV-0030: the gain lands between a tick's damage lines, rolled per target)
-            TryGrantFingersOfFrost(caster, fingersOfFrostFactor);
+            chilledAny = true;
         }
+
+        // one roll a wave, not one for every enemy chilled (Blizzard, hotfix of 1 December 2026; before it every enemy rolled,
+        // wowsims/forever EV-0030)
+        if (chilledAny)
+            TryGrantFingersOfFrost(caster, fingersOfFrostFactor);
     }
 
     void Register() override
