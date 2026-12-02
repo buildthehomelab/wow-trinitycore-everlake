@@ -2478,6 +2478,11 @@ static bool ClassicTouchOfTheGraveProcAllowed(ProcEventInfo& eventInfo)
     if (eventInfo.GetTypeMask() & PROC_FLAG_DEAL_HARMFUL_PERIODIC)
         return false;
 
+    // Blizzard, hotfix of 1 December 2026: no longer activates on targets affected by breakable crowd control or roots (Frost Nova)
+    if (Unit const* target = eventInfo.GetActionTarget())
+        if (target->HasRootAura() || target->HasBreakableByDamageCrowdControlAura())
+            return false;
+
     SpellInfo const* spellInfo = eventInfo.GetSpellInfo();
     if (!spellInfo)
     {
