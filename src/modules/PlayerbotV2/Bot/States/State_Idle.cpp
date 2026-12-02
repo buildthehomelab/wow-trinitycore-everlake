@@ -860,6 +860,7 @@ bool MaintainAutoEquipUpgrades(BotSnapshotView const& s, BotAI& ai,
         if (dst == EQUIPMENT_SLOT_MAINHAND &&
             (((te.tool_in_hand || te.tool_guid != 0) && int32_t(te.linger_until_ms - s.published_at_ms()) > 0) ||
              ai.station_prop_out(s.published_at_ms()))) continue;
+        if (s.raw().fishing.pole_out && (dst == EQUIPMENT_SLOT_MAINHAND || dst == EQUIPMENT_SLOT_OFFHAND)) continue;   // fishing (Bot/World/FishingTactics.h)
         if (it.item_level == 0)    continue;
         if (it.quality == 0)       continue;
         // Per-entry retry throttle (shared with idle:equip_upgrade). When the
@@ -22878,6 +22879,8 @@ void DispatchIdle(BotAI& ai,
                 std::hypot(px - s.raw().world_boss.x, py - s.raw().world_boss.y) <= s.raw().world_boss.radius * 2.0f)
             || (s.raw().outdoor_elite.arrived &&                // or waiting by a group elite (idle:outdoor_elite_wait)
                 std::hypot(px - s.raw().outdoor_elite.x, py - s.raw().outdoor_elite.y) <= s.raw().outdoor_elite.radius * 2.0f)
+            || (s.raw().fishing.arrived &&                      // or fishing (idle:fishing)
+                std::hypot(px - s.raw().fishing.x, py - s.raw().fishing.y) <= 5.0f)
             || (ai.last_rule_fired() && (std::strcmp(ai.last_rule_fired(), "idle:inn_rest") == 0            // resting at the inn is a reason to stand
                                          || std::strcmp(ai.last_rule_fired(), "idle:mailbox") == 0        // and standing at a mailbox
                                          || std::strcmp(ai.last_rule_fired(), "idle:town_linger") == 0    // or at the place of a town errand

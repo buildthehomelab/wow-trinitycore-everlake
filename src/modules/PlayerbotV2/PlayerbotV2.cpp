@@ -74,6 +74,7 @@
 #include "Bot/World/PvpZoneTactics.h"
 #include "Bot/World/WorldBossTactics.h"
 #include "Bot/World/OutdoorEliteTactics.h"
+#include "Bot/World/FishingTactics.h"
 #include "Api/BotLanguage.h"
 #include "Chat.h"
 #include "Bot/BotIntent.h"
@@ -960,6 +961,8 @@ void Module::Init()
     // World boss tactics (shared DB, migration 0086).
     WorldBossTactics::Load();
     OutdoorEliteTactics::Load();
+    // Fishing: the pools and shores the free bots fish at.
+    FishingTactics::Load();
     // Which language each player reads the bots' replies in (Api/BotLanguage.h).
     BotLanguage::Load();
 
@@ -1898,6 +1901,7 @@ void Module::OnWorldUpdate(std::chrono::milliseconds diff)
         {
             last_ping_tick = total;
             BotPings::Tick(GameTime::GetGameTimeMS());
+            FishingTactics::Tick(GameTime::GetGameTimeMS());   // the bots at the water (Bot/World/FishingTactics.h): a bite lasts a few seconds
         }
     }
     {

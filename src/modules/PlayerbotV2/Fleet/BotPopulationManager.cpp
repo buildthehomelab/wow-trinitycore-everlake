@@ -44,6 +44,7 @@
 #include "../Bot/Gear/BotGearGenerator.h"   // weaponless re-gear hygiene (audit B15)
 #include "../Bot/Gear/OwnedGearPolicy.h"    // companion gear rules
 #include "../Bot/Gear/RaidEnchants.h"       // permanent enchants of a raid-ready bot
+#include "Bot/World/FishingTactics.h"
 #include "Bot/ResistGear.h"   // SwapResistGear: which slots and maps
 #include "BotItemScorer.h"   // EffectiveItemLevelForLevel — under-gear detection
 #include "Battleground.h"
@@ -775,6 +776,7 @@ static bool EnsureShieldTankWeapon(Player* p)
     if (!p) return false;
     uint32 const spec = uint32(::Playerbot::Classic::EffectiveSpecId(p));
     if (spec != 73 && spec != 66) return false;       // Prot Warrior / Prot Paladin
+    if (::Playerbot::FishingTactics::HoldsPole(p->GetGUID().GetCounter())) return false;   // fishing: its own weapon comes back after
     Item* mh = p->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_MAINHAND);
     Item* oh = p->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_OFFHAND);
     // Already correct: a shield in the offhand (impossible alongside a 2H).
@@ -3241,7 +3243,8 @@ void BotPopulationManager::ScrubWorldGear(uint32 now_ms)
         if (scrubbed >= kScrubPerPass || !::Playerbot::Pool::UsesWorldGear(::Playerbot::Pool::RoleOf(id)))
             return;
         Player* p = ObjectAccessor::FindConnectedPlayer(ObjectGuid::Create<HighGuid::Player>(id));
-        if (!p || !p->IsInWorld() || !p->IsAlive() || p->IsInCombat() || IsPlayersOwnCharacter(p) || p->GetLevel() < 5)
+        if (!p || !p->IsInWorld() || !p->IsAlive() || p->IsInCombat() || IsPlayersOwnCharacter(p) || p->GetLevel() < 5 ||
+            ::Playerbot::FishingTactics::HoldsPole(id))
             return;
         // A piece a player chose for the bot (BotAI::keep_worn) is not counted: RaidRegearPass leaves it on.
         BotAI const* keeper = Services::Registry().ai(id);
@@ -3300,6 +3303,8 @@ static int32 OwnedGearScore(ItemTemplate const* tpl, Gear::GearGenerationContext
 
 void BotPopulationManager::BackfillOne(BotId id, Player* p, uint32 now_ms, uint32& regear_count, bool ignore_cooldown)
 {
+    if (p && ::Playerbot::FishingTactics::HoldsPole(p->GetGUID().GetCounter()))
+        return;   // fishing: its own weapon is in its bags, the next pass finds it worn again
     // Unrenderable gear would be a client crash rather than a gearing
     // quality question, so it is checked for every online bot regardless of
     // level and BEFORE the under-gear gate below: a bot in a full high-ilvl
