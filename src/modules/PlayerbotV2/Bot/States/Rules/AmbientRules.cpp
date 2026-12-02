@@ -2688,10 +2688,41 @@ bool OutdoorElitePullFire(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView
     return true;
 }
 
+// ---------- idle:fishing ----------
+// A bot on a fishing trip (Bot/World/FishingTactics.h) walks the last yards to the water's edge and stands there: FishingTactics::Tick
+// casts, watches the bobber and takes the catch.
+bool FishingGate(BotSnapshotView const& s, BotAI&, GroupSnapshotView const&, uint32)
+{
+    auto const& f = s.raw().fishing;
+    if (!f.valid || !f.arrived || !s.is_alive() || s.in_combat() || s.map_id() != f.map) return false;
+    if (Classic::IsEating(s) || Classic::IsDrinking(s)) return false;
+    float bx, by, bz; s.position(bx, by, bz);
+    return std::hypot(f.x - bx, f.y - by) <= 150.0f && std::fabs(f.z - bz) < 40.0f;
+}
+
+bool FishingFire(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView const&, BotIntentEmitter& emit, uint32)
+{
+    auto const& f = s.raw().fishing;
+    float bx, by, bz; s.position(bx, by, bz);
+    ai.set_last_rule_fired("idle:fishing");
+    float const d = std::hypot(f.x - bx, f.y - by);
+    if (d > FishingTactics::kStandReach - 0.3f && !s.is_casting())
+        return emit.move_to(f.x, f.y, f.z, /*run*/ d > 15.0f);
+    return true;   // at the water: nothing else to do
+}
+
 } // anonymous namespace
 
 void RegisterAmbientRules(IdleRuleRegistry& r)
 {
+    {
+        IdleRule rule;
+        rule.name     = "idle:fishing";
+        rule.priority = 699;   // with the elite wait: over the quest pursuit (698), or it walks off
+        rule.gate     = &FishingGate;
+        rule.fire     = &FishingFire;
+        r.register_rule(std::move(rule));
+    }
     {
         IdleRule rule;
         rule.name     = "idle:outdoor_elite_dodge";

@@ -20,6 +20,7 @@
 #include "World/PvpZoneTactics.h"      // PvpZoneState (pvp_zone)
 #include "World/WorldBossTactics.h"    // WorldBossVisitState (world_boss)
 #include "World/OutdoorEliteTactics.h"  // OutdoorEliteState (outdoor_elite)
+#include "World/FishingTactics.h"     // FishingState (fishing)
 #include <algorithm>
 #include <array>
 #include <string>
@@ -3049,6 +3050,8 @@ struct BotSnapshot
     // The elites of the open world: a roaming one to step away from, a group elite the bot waits by to pull with others. Built by
     // OutdoorEliteTactics::BuildState (Bot/World/OutdoorEliteTactics.h).
     OutdoorEliteState outdoor_elite{};
+    // The place at the water the bot fishes from. Built by FishingTactics::BuildState (Bot/World/FishingTactics.h).
+    FishingState fishing{};
 
     // Open-gossip snapshot. When the bot has emitted interact_with_npc and
     // the server has populated PlayerTalkClass with a menu, the builder
@@ -3274,6 +3277,7 @@ struct BotSnapshot
         pvp_zone.reset();
         world_boss.reset();
         outdoor_elite.reset();
+        fishing.reset();
         gossip.reset();
         quest_discovery.reset();
         loot.reset();
