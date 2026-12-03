@@ -203,7 +203,15 @@ bool MySQLConnection::Execute(char const* sql)
             TC_LOG_ERROR("sql.sql", "[{}] {}", lErrno, mysql_error(m_Mysql));
 
             if (_HandleMySQLErrno(lErrno))  // If it returns true, an error was handled successfully (i.e. reconnection)
+            {
+                if (m_inTransaction)        // rolled back with the connection: ExecuteTransaction runs it again as a whole
+                {
+                    m_transactionLost = true;
+                    return false;
+                }
+
                 return Execute(sql);       // Try again
+            }
 
             return false;
         }
@@ -237,7 +245,15 @@ bool MySQLConnection::Execute(PreparedStatementBase* stmt)
         TC_LOG_ERROR("sql.sql", "SQL(p): {}\n [ERROR]: [{}] {}", m_mStmt->getQueryString(), lErrno, mysql_stmt_error(msql_STMT));
 
         if (_HandleMySQLErrno(lErrno))  // If it returns true, an error was handled successfully (i.e. reconnection)
+        {
+            if (m_inTransaction)        // rolled back with the connection: ExecuteTransaction runs it again as a whole
+            {
+                m_transactionLost = true;
+                return false;           // m_mStmt is gone, the statements were prepared again
+            }
+
             return Execute(stmt);       // Try again
+        }
 
         m_mStmt->ClearParameters();
         return false;
@@ -249,7 +265,15 @@ bool MySQLConnection::Execute(PreparedStatementBase* stmt)
         TC_LOG_ERROR("sql.sql", "SQL(p): {}\n [ERROR]: [{}] {}", m_mStmt->getQueryString(), lErrno, mysql_stmt_error(msql_STMT));
 
         if (_HandleMySQLErrno(lErrno))  // If it returns true, an error was handled successfully (i.e. reconnection)
+        {
+            if (m_inTransaction)        // rolled back with the connection: ExecuteTransaction runs it again as a whole
+            {
+                m_transactionLost = true;
+                return false;           // m_mStmt is gone, the statements were prepared again
+            }
+
             return Execute(stmt);       // Try again
+        }
 
         m_mStmt->ClearParameters();
         return false;
@@ -372,9 +396,9 @@ bool MySQLConnection::_Query(const char* sql, MySQLResult** pResult, MySQLField*
     return true;
 }
 
-void MySQLConnection::BeginTransaction()
+bool MySQLConnection::BeginTransaction()
 {
-    Execute("START TRANSACTION");
+    return Execute("START TRANSACTION");
 }
 
 void MySQLConnection::RollbackTransaction()
@@ -382,9 +406,16 @@ void MySQLConnection::RollbackTransaction()
     Execute("ROLLBACK");
 }
 
-void MySQLConnection::CommitTransaction()
+bool MySQLConnection::CommitTransaction()
 {
-    Execute("COMMIT");
+    return Execute("COMMIT");
+}
+
+int MySQLConnection::GetTransactionError()
+{
+    // after a reconnect the handle is a new one with no error
+    uint32 errorCode = m_Mysql ? GetLastError() : 0;
+    return errorCode ? int(errorCode) : int(CR_SERVER_LOST);
 }
 
 int MySQLConnection::ExecuteTransaction(std::shared_ptr<TransactionBase> transaction)
@@ -393,15 +424,59 @@ int MySQLConnection::ExecuteTransaction(std::shared_ptr<TransactionBase> transac
     if (queries.empty())
         return -1;
 
-    BeginTransaction();
+    // A connection lost before COMMIT rolled the whole transaction back: run it again from its start. The reconnect itself waits for the
+    // server, so a few attempts do.
+    constexpr uint32 MaxAttempts = 3;
+    for (uint32 attempt = 1; ; ++attempt)
+    {
+        bool commitSent = false;
+        int const errorCode = TryExecuteTransaction(queries, commitSent);
+        if (!errorCode || !m_transactionLost)
+            return errorCode;
+
+        if (commitSent)
+        {
+            // Nobody knows whether it was committed; running it again could apply it twice
+            TC_LOG_ERROR("sql.sql", "Lost the connection during COMMIT of a transaction of {} queries. It may or may not be saved.", queries.size());
+            return errorCode;
+        }
+
+        if (attempt >= MaxAttempts)
+        {
+            TC_LOG_ERROR("sql.sql", "Transaction of {} queries lost its connection {} times and is given up.", queries.size(), attempt);
+            return errorCode;
+        }
+
+        TC_LOG_WARN("sql.sql", "Transaction of {} queries lost its connection, running it again.", queries.size());
+    }
+}
+
+int MySQLConnection::TryExecuteTransaction(std::vector<TransactionData> const& queries, bool& commitSent)
+{
+    m_transactionLost = false;
+
+    if (!BeginTransaction())
+        return GetTransactionError();
+
+    // until the end of the function
+    struct InTransaction
+    {
+        explicit InTransaction(bool& flag) : Flag(flag) { Flag = true; }
+        ~InTransaction() { Flag = false; }
+        bool& Flag;
+    } inTransaction(m_inTransaction);
 
     for (auto itr = queries.begin(); itr != queries.end(); ++itr)
     {
         if (!std::visit([this](auto&& data) { return this->Execute(TransactionData::ToExecutable(data)); }, itr->query))
         {
             TC_LOG_WARN("sql.sql", "Transaction aborted. {} queries not executed.", queries.size());
-            int errorCode = GetLastError();
+            int errorCode = GetTransactionError();
+            if (m_transactionLost)
+                return CR_SERVER_LOST;      // the new connection has nothing to roll back
+
             RollbackTransaction();
+            m_transactionLost = false;      // a connection lost by ROLLBACK rolled it back too; the query's error stands
             return errorCode;
         }
     }
@@ -411,7 +486,19 @@ int MySQLConnection::ExecuteTransaction(std::shared_ptr<TransactionBase> transac
     // This is done in calling functions DatabaseWorkerPool<T>::DirectCommitTransaction and TransactionTask::Execute,
     // and not while iterating over every element.
 
-    CommitTransaction();
+    commitSent = true;
+    if (!CommitTransaction())
+    {
+        int errorCode = m_transactionLost ? int(CR_SERVER_LOST) : GetTransactionError();
+        TC_LOG_ERROR("sql.sql", "COMMIT of a transaction of {} queries failed.", queries.size());
+        if (!m_transactionLost)
+        {
+            RollbackTransaction();
+            m_transactionLost = false;
+        }
+        return errorCode;
+    }
+
     return 0;
 }
 
