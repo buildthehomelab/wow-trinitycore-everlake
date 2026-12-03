@@ -223,6 +223,7 @@ void AddSC_classic_armory_commands();
 void AddSC_classic_legacy_commands();
 void AddSC_classic_discord_commands();
 void AddSC_classic_shop_commands();
+void AddSC_classic_pet_loot();
 void AddSC_classic_wetlands();
 void AddSC_classic_westfall();
 void AddSC_classic_western_plaguelands();
@@ -443,6 +444,7 @@ void AddClassicScripts()
     AddSC_classic_legacy_commands();
     AddSC_classic_discord_commands();
     AddSC_classic_shop_commands();
+    AddSC_classic_pet_loot();
     AddSC_classic_wetlands();
     AddSC_classic_westfall();
     AddSC_classic_western_plaguelands();

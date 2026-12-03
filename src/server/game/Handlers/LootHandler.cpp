@@ -41,7 +41,7 @@
 class AELootCreatureCheck
 {
 public:
-    static float constexpr LootDistance = 30.0f;
+    static float constexpr LootDistance = AE_LOOT_DISTANCE;
 
     AELootCreatureCheck(Player* looter, ObjectGuid mainLootTarget) : _looter(looter), _mainLootTarget(mainLootTarget) { }
 
@@ -149,55 +149,8 @@ void WorldSession::HandleLootMoneyOpcode(WorldPackets::Loot::LootMoney& /*packet
     {
         Loot* loot = lootView.second;
         ObjectGuid guid = loot->GetOwnerGUID();
-        bool shareMoney = loot->loot_type == LOOT_CORPSE;
 
-        loot->NotifyMoneyRemoved(player->GetMap());
-        if (shareMoney && player->GetGroup())      //item, pickpocket and players can be looted only single player
-        {
-            Group* group = player->GetGroup();
-
-            std::vector<Player*> playersNear;
-            for (GroupReference const& itr : group->GetMembers())
-            {
-                Player* member = itr.GetSource();
-                if (!loot->HasAllowedLooter(member->GetGUID()))
-                    continue;
-
-                if (player->IsAtGroupRewardDistance(member))
-                    playersNear.push_back(member);
-            }
-
-            uint64 goldPerPlayer = uint64(loot->gold / playersNear.size());
-
-            for (std::vector<Player*>::const_iterator i = playersNear.begin(); i != playersNear.end(); ++i)
-            {
-                uint64 goldMod = CalculatePct(goldPerPlayer, (*i)->GetTotalAuraModifierByMiscValue(SPELL_AURA_MOD_MONEY_GAIN, 1));
-
-                (*i)->ModifyMoney(goldPerPlayer + goldMod);
-                (*i)->UpdateCriteria(CriteriaType::MoneyLootedFromCreatures, goldPerPlayer);
-
-                WorldPackets::Loot::LootMoneyNotify packet;
-                packet.Money = goldPerPlayer;
-                packet.MoneyMod = goldMod;
-                packet.SoleLooter = playersNear.size() <= 1;
-                (*i)->SendDirectMessage(packet.Write());
-            }
-        }
-        else
-        {
-            uint64 goldMod = CalculatePct(loot->gold, player->GetTotalAuraModifierByMiscValue(SPELL_AURA_MOD_MONEY_GAIN, 1));
-
-            player->ModifyMoney(loot->gold + goldMod);
-            player->UpdateCriteria(CriteriaType::MoneyLootedFromCreatures, loot->gold);
-
-            WorldPackets::Loot::LootMoneyNotify packet;
-            packet.Money = loot->gold;
-            packet.MoneyMod = goldMod;
-            packet.SoleLooter = true; // "You loot..."
-            SendPacket(packet.Write());
-        }
-
-        loot->LootMoney();
+        TakeLootMoney(loot);
 
         // Delete the money loot record from the DB
         if (loot->loot_type == LOOT_ITEM)
@@ -210,6 +163,50 @@ void WorldSession::HandleLootMoneyOpcode(WorldPackets::Loot::LootMoney& /*packet
 
     for (Loot* loot : forceLootRelease)
         player->GetSession()->DoLootRelease(loot);
+}
+
+// Gives the player the money of a loot, shared with the group members in range when it is a corpse's
+void WorldSession::TakeLootMoney(Loot* loot)
+{
+    Player* player = GetPlayer();
+    bool shareMoney = loot->loot_type == LOOT_CORPSE;
+
+    loot->NotifyMoneyRemoved(player->GetMap());
+
+    std::vector<Player*> playersNear;
+    if (shareMoney && player->GetGroup())      //item, pickpocket and players can be looted only single player
+    {
+        for (GroupReference const& itr : player->GetGroup()->GetMembers())
+        {
+            Player* member = itr.GetSource();
+            if (!loot->HasAllowedLooter(member->GetGUID()))
+                continue;
+
+            if (player->IsAtGroupRewardDistance(member))
+                playersNear.push_back(member);
+        }
+    }
+
+    if (playersNear.empty())
+        playersNear.push_back(player);
+
+    uint64 goldPerPlayer = uint64(loot->gold / playersNear.size());
+
+    for (Player* member : playersNear)
+    {
+        uint64 goldMod = CalculatePct(goldPerPlayer, member->GetTotalAuraModifierByMiscValue(SPELL_AURA_MOD_MONEY_GAIN, 1));
+
+        member->ModifyMoney(goldPerPlayer + goldMod);
+        member->UpdateCriteria(CriteriaType::MoneyLootedFromCreatures, goldPerPlayer);
+
+        WorldPackets::Loot::LootMoneyNotify packet;
+        packet.Money = goldPerPlayer;
+        packet.MoneyMod = goldMod;
+        packet.SoleLooter = playersNear.size() <= 1; // "You loot..."
+        member->SendDirectMessage(packet.Write());
+    }
+
+    loot->LootMoney();
 }
 
 void WorldSession::HandleLootOpcode(WorldPackets::Loot::LootUnit& packet)
