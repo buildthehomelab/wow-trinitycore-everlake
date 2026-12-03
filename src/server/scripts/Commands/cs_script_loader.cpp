@@ -50,6 +50,7 @@ void AddSC_npc_commandscript();
 void AddSC_pet_commandscript();
 void AddSC_quest_commandscript();
 void AddSC_rbac_commandscript();
+void AddSC_reagent_bank_commandscript();
 void AddSC_reload_commandscript();
 void AddSC_reset_commandscript();
 void AddSC_scene_commandscript();
@@ -98,6 +99,7 @@ void AddCommandsScripts()
     AddSC_quest_commandscript();
     AddSC_pet_commandscript();
     AddSC_rbac_commandscript();
+    AddSC_reagent_bank_commandscript();
     AddSC_reload_commandscript();
     AddSC_reset_commandscript();
     AddSC_scene_commandscript();

@@ -244,3 +244,28 @@ restart.
 | `OUTDOOR_PVP_EP` | `OutdoorPvPTypes` in `OutdoorPvP.h`, and its map (0) in `m_OutdoorMapIds`, `OutdoorPvPMgr.h` | **Silent:** taking a tower only moves its bar. If upstream adds a type, this one and the `outdoorpvp_template` row (6) move together |
 | `AddSC_outdoorpvp_ep` | `OutdoorPvPScriptLoader.cpp` | **Silent**, as above |
 | Conditions on graveyard 927 and gossip menu 7379 | the SQL file | A reimport of `graveyard_zone` conditions opens the Crown Guard graveyard to both sides |
+
+## Reagent bank (`ReagentBank.Enable`)
+
+Evermore's mod-reagent-bank-account in the core: one bank of crafting materials per game account. Nothing is ever deposited
+by itself. A deposit needs an innkeeper or a banker in talking distance; looking and withdrawing work anywhere. Live Forever
+has no such bank, so this is an Everlake extra. Evermore's bank sharing between accounts (off there) was left out.
+
+What goes in: stackable trade goods and gems, Quest and Miscellaneous items a profession recipe uses, skinning loot, and what
+`reagent_bank_item` lists (category 0 = never). What doesn't: bound, conjured and timed items, anything a quest in the log asks
+for, and a mage's Light Feathers when depositing in bulk. Stored amounts live in `account_reagent_bank` (characters), are read
+once and kept in memory, and are written in the same transaction as the bags: change that table only while the server is down.
+
+The player side is `ReagentBank.lua` in the launcher's Everlake add-on. It talks over the `TrinityCore` add-on channel; the lines are
+described at the top of `cs_reagent_bank.cpp`, and the two change together.
+
+| Hook | Where | What breaks if it goes |
+|---|---|---|
+| The code | `src/server/game/ReagentBank/` | Build fails (the command) |
+| `.rbank` and the start-up load | `src/server/scripts/Commands/cs_reagent_bank.cpp`, `AddSC_reagent_bank_commandscript()` in `cs_script_loader.cpp` | **Silent:** the add-on's window stays empty |
+| `RBAC_PERM_COMMAND_RBANK` 1006 | `RBAC.h`, `sql/custom/auth/2026_12_02_20_auth_command_rbank.sql` | **Silent:** players can't use it. If upstream takes 1006, move both |
+| `AddonChannelCommandHandler` | `Chat.cpp`, `WorldSession::HandleChatAddonMessage` | **Silent:** as above |
+| Config block | `worldserver.conf.dist`, after `StackSize.Exclude` | The option is no longer documented |
+| Tests | `tests/game/ReagentBankRules.cpp` | Rule changes go unnoticed |
+
+On the PTR, the worldserver log shows `>> Reagent bank: N bankable items besides trade goods and gems`.
