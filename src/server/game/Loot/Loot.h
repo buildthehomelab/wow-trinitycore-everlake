@@ -173,6 +173,9 @@ enum class LootRollIneligibilityReason : uint32
     OwnBetterItem           = 6  // You already have a powerful version of this item.
 };
 
+// A corpse's loot can be taken, and with Loot.EnableAELoot other corpses are looted along with it, within this range
+float constexpr AE_LOOT_DISTANCE = 30.0f;
+
 struct TC_GAME_API LootItem
 {
     uint32  itemid = 0;
@@ -324,6 +327,7 @@ struct TC_GAME_API Loot
 
     bool isLooted() const { return gold == 0 && unlootedCount == 0; }
     bool IsChanged() const { return _changed; }
+    bool WasOpened() const { return _wasOpened; }
 
     void NotifyLootList(Map const* map) const;
     void NotifyItemRemoved(uint8 lootListId, Map const* map);

@@ -1238,6 +1238,7 @@ class TC_GAME_API WorldSession
 
         void DoLootRelease(Loot* loot);
         void DoLootReleaseAll();
+        void TakeLootMoney(Loot* loot);
 
         // Account mute time
         bool CanSpeak() const;

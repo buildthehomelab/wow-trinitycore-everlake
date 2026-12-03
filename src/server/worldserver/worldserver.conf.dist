@@ -4116,6 +4116,32 @@ GameObject.CheckInvalidPosition = 0
 Loot.EnableAELoot = 1
 
 #
+#     PetLoot.Enable
+#        Description: A player's summoned companion (non-combat pet) runs to the corpses of the
+#                     player's kills and loots them, under the group's loot rules. With
+#                     Loot.EnableAELoot it loots every corpse around the one it runs to. Each
+#                     account turns it on or off in Options > AddOns > Everlake.
+#        Default:     1  - (Enabled)
+#                     0  - (Disabled for everyone)
+
+PetLoot.Enable = 1
+
+#
+#     PetLoot.DefaultOn
+#        Description: Pet looting for an account that has not chosen yet.
+#        Default:     1  - (On)
+#                     0  - (Off)
+
+PetLoot.DefaultOn = 1
+
+#
+#     PetLoot.Radius
+#        Description: How far from the player (in yards) a companion goes to loot (5 - 100).
+#        Default:     50
+
+PetLoot.Radius = 50
+
+#
 #     Loot.SharedEncounterLoot
 #        Description: Dungeon and raid bosses drop their whole loot table on one corpse that the group loots
 #                     under its loot method, like vanilla. Disabled: retail personal encounter loot, where each
