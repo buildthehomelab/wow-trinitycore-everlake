@@ -2931,6 +2931,16 @@ StackSize.Items = ""
 StackSize.Exclude = ""
 
 #
+#    ReagentBank.Enable
+#        Description: Everlake: an account-wide bank for crafting materials (.rbank, the Everlake add-on). Depositing needs an
+#                     innkeeper or a banker in reach; withdrawing works anywhere. Read at startup only. What is stored stays
+#                     stored while it is off. The world table reagent_bank_item adds and excludes single items.
+#        Default:     1 - (on)
+#                     0 - (off)
+
+ReagentBank.Enable = 1
+
+#
 #    Rate.XP.DungeonKill
 #        Description: Extra experience for killing creatures in 5 player dungeons (raids not included), on top of
 #                     Rate.XP.Kill and the vanilla elite bonus.
