@@ -81,10 +81,10 @@ TEST_CASE("A recipe reagent is filed under its profession", "[ReagentBank]")
 
 TEST_CASE("Item lists in .rbank commands", "[ReagentBank]")
 {
-    REQUIRE(RB::ParseAmounts("2589 20 2592 5") == RB::Amounts{ { 2589, 20 }, { 2592, 5 } });
-    REQUIRE(RB::ParseAmounts("  2589 20  2589 1 ") == RB::Amounts{ { 2589, 21 } });
+    REQUIRE((RB::ParseAmounts("2589 20 2592 5") == RB::Amounts{ { 2589, 20 }, { 2592, 5 } }));
+    REQUIRE((RB::ParseAmounts("  2589 20  2589 1 ") == RB::Amounts{ { 2589, 21 } }));
     for (char const* bad : { "", " ", "2589", "2589 0", "0 5", "2589 -1", "2589 x", "2589 20 2592", "2589 4294967296", "2589 4294967295 2589 1" })
-        REQUIRE_FALSE(RB::ParseAmounts(bad));
+        REQUIRE_FALSE(RB::ParseAmounts(bad).has_value());
 }
 
 TEST_CASE("A full stack count never wraps", "[ReagentBank]")
