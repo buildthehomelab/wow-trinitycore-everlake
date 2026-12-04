@@ -74,7 +74,9 @@ uint32 GetTargetFlagMask(SpellTargetObjectTypes objType)
 
 SpellImplicitTargetInfo::SpellImplicitTargetInfo(uint32 target)
 {
-    _target = Targets(target);
+    // The client data of the Greater Blessings (1.60.1.71139) uses 153: the same area as TARGET_UNIT_TARGET_AREA_RAID_CLASS (61).
+    // The table of _data ends at 152, so 153 is mapped here, before anything indexes the table with it.
+    _target = target == 153 ? TARGET_UNIT_TARGET_AREA_RAID_CLASS : Targets(target);
 }
 
 bool SpellImplicitTargetInfo::IsArea() const
@@ -427,7 +429,6 @@ std::array<SpellImplicitTargetInfo::StaticData, TOTAL_SPELL_TARGETS> SpellImplic
     {TARGET_OBJECT_TYPE_UNIT, TARGET_REFERENCE_TYPE_CASTER, TARGET_SELECT_CATEGORY_DEFAULT, TARGET_CHECK_DEFAULT,  TARGET_DIR_NONE},        // 150 TARGET_UNIT_OWN_CRITTER
     {TARGET_OBJECT_TYPE_UNIT, TARGET_REFERENCE_TYPE_CASTER, TARGET_SELECT_CATEGORY_AREA,    TARGET_CHECK_ENEMY,    TARGET_DIR_NONE},        // 151
     {TARGET_OBJECT_TYPE_NONE, TARGET_REFERENCE_TYPE_NONE,   TARGET_SELECT_CATEGORY_NYI,     TARGET_CHECK_DEFAULT,  TARGET_DIR_NONE},        // 152
-    {TARGET_OBJECT_TYPE_UNIT, TARGET_REFERENCE_TYPE_TARGET, TARGET_SELECT_CATEGORY_AREA,    TARGET_CHECK_RAID_CLASS, TARGET_DIR_NONE},      // 153 TARGET_UNIT_TARGET_AREA_RAID_CLASS_2 (as 61)
 } };
 
 SpellEffectInfo::SpellEffectInfo(): _spellInfo(nullptr), EffectIndex(EFFECT_0), Effect(SPELL_EFFECT_NONE), ApplyAuraName(AuraType(0)), ApplyAuraPeriod(0),
