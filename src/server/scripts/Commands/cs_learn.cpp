@@ -34,6 +34,8 @@ EndScriptData */
 #include "SpellInfo.h"
 #include "SpellMgr.h"
 #include "WorldSession.h"
+#include <unordered_map>
+#include <unordered_set>
 
 using namespace Trinity::ChatCommands;
 class learn_commandscript : public CommandScript
@@ -293,13 +295,34 @@ public:
 
     static bool HandleLearnAllLangCommand(ChatHandler* handler)
     {
-        sLanguageMgr->ForEachLanguage([handler](uint32 /*lang*/, LanguageDesc const& languageDesc)
+        Player* player = handler->GetPlayer();
+
+        // GM command: set language skills directly instead of learning language spells. Learning the spell would also
+        // add the fake 1/300 SkillTier rows on this fork; Player::LearnDefaultSkill uses this same 300/300 path for
+        // languages. LanguageMgr can have several descriptors for one language id (Common has 668 and obsolete aliases
+        // 813..817), so keep the descriptor with the lowest spell id to avoid picking an obsolete alias at random.
+        std::unordered_map<uint32, LanguageDesc> languageSkills;
+        sLanguageMgr->ForEachLanguage([&languageSkills](uint32 languageId, LanguageDesc const& languageDesc)
         {
-            if (languageDesc.SpellId)
-                handler->GetSession()->GetPlayer()->LearnSpell(languageDesc.SpellId, false);
+            if (!languageDesc.SkillId)
+                return true;
+
+            auto itr = languageSkills.find(languageId);
+            if (itr == languageSkills.end())
+                languageSkills.emplace(languageId, languageDesc);
+            else if (languageDesc.SpellId < itr->second.SpellId)
+                itr->second = languageDesc;
 
             return true;
         });
+
+        std::unordered_set<uint32> updatedSkills;
+        for (auto const& languageSkill : languageSkills)
+        {
+            uint32 skillId = languageSkill.second.SkillId;
+            if (updatedSkills.insert(skillId).second)
+                player->SetSkill(skillId, 0, 300, 300);
+        }
 
         handler->SendSysMessage(LANG_COMMAND_LEARN_ALL_LANG);
         return true;
