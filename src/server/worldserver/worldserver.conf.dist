@@ -4117,8 +4117,10 @@ Loot.EnableAELoot = 1
 
 #
 #     PetLoot.Enable
-#        Description: A player's summoned companion (non-combat pet) runs to the corpses of the
-#                     player's kills and loots them, under the group's loot rules. With
+#        Description: A player's pet runs to the corpses of the player's kills and loots them,
+#                     under the group's loot rules: the hunter pet or warlock demon when one is
+#                     out (once the fight is over, never from a Stay spot), else the summoned
+#                     companion (non-combat pet). With
 #                     Loot.EnableAELoot it loots every corpse around the one it runs to. Each
 #                     account turns it on or off in Options > AddOns > Everlake.
 #        Default:     1  - (Enabled)
@@ -4136,7 +4138,7 @@ PetLoot.DefaultOn = 1
 
 #
 #     PetLoot.Radius
-#        Description: How far from the player (in yards) a companion goes to loot (5 - 100).
+#        Description: How far from the player (in yards) a pet goes to loot (5 - 100).
 #        Default:     50
 
 PetLoot.Radius = 50

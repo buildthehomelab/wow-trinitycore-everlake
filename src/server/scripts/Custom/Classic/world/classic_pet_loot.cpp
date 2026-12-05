@@ -15,10 +15,11 @@
  * with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-// Pet looting (PetLoot.* in worldserver.conf): a player's companion runs to the corpses of the player's kills and loots them, with
-// area loot (Loot.EnableAELoot) every corpse around the one it runs to. The Everlake addon's settings page turns it on and off for
-// the account with addon messages the player sends itself: "GET", "ON" or "OFF", answered with "STATE ON", "STATE OFF" or
-// "STATE DISABLED" (PetLoot.Enable = 0).
+// Pet looting (PetLoot.* in worldserver.conf): a player's pet runs to the corpses of the player's kills and loots them, with
+// area loot (Loot.EnableAELoot) every corpse around the one it runs to. The looter is the hunter pet or warlock demon when one is
+// out (it waits for the fight to end, never leaves a Stay spot and drops the run when it is attacked), else the vanity companion.
+// The Everlake addon's settings page turns it on and off for the account with addon messages the player sends itself: "GET",
+// "ON" or "OFF", answered with "STATE ON", "STATE OFF" or "STATE DISABLED" (PetLoot.Enable = 0).
 
 #include "ScriptMgr.h"
 #include "CellImpl.h"
@@ -31,7 +32,9 @@
 #include "Loot.h"
 #include "MotionMaster.h"
 #include "ObjectAccessor.h"
+#include "Pet.h"
 #include "PetDefines.h"
+#include "CharmInfo.h"
 #include "Player.h"
 #include "SpellMgr.h"
 #include "StringFormat.h"
@@ -50,6 +53,7 @@ constexpr std::string_view AddonPrefix = "EL_PETLOOT";
 constexpr Milliseconds StartDelay = 500ms;      // after the kill: the loot is ready, and an AoE pull's other corpses are down too
 constexpr Milliseconds RunCheckInterval = 250ms;
 constexpr uint32 RunChecks = 16;                // a companion that cannot get there loots anyway after this many
+constexpr uint32 CombatWaitChecks = 40;         // a combat pet waits up to 10 s for the fight to end before it sets out
 constexpr float ArriveDistance = 4.0f;
 
 struct
@@ -80,6 +84,36 @@ bool IsOn(Player const* player)
 Creature* GetCompanion(Player const* player)
 {
     return player->GetCritterGUID().IsEmpty() ? nullptr : ObjectAccessor::GetCreature(*player, player->GetCritterGUID());
+}
+
+// The hunter pet or warlock demon, when it may leave its owner's side: not told to stay, not possessed (Eyes of the Beast)
+Pet* GetCombatPet(Player const* player)
+{
+    Pet* pet = player->GetPet();
+    if (!pet || !pet->IsAlive() || pet->isPossessed() || !pet->GetCharmInfo() || pet->GetCharmInfo()->HasStayCommand())
+        return nullptr;
+
+    return pet;
+}
+
+// Who runs to the corpses: the combat pet first, else the companion
+Creature* GetLooter(Player const* player)
+{
+    if (Pet* pet = GetCombatPet(player))
+        return pet;
+
+    return GetCompanion(player);
+}
+
+bool HasLooter(Player const* player)
+{
+    return !player->GetCritterGUID().IsEmpty() || !player->GetPetGUID().IsEmpty();
+}
+
+// A combat pet is busy while it or its owner fights
+bool IsFighting(Player const* player, Creature const* pet)
+{
+    return pet->IsPet() && (pet->GetVictim() || pet->IsInCombat() || player->IsInCombat());
 }
 
 // An item the loot window would let the player take now: not rolling, another player's or for the master looter
@@ -177,9 +211,33 @@ public:
 
     bool Execute(uint64 /*e_time*/, uint32 /*p_time*/) override
     {
-        Creature* pet = _player->IsInWorld() && _player->IsAlive() ? GetCompanion(_player) : nullptr;
+        Creature* pet = _player->IsInWorld() && _player->IsAlive() ? GetLooter(_player) : nullptr;
         if (!pet || !pet->IsAlive() || !pet->IsInMap(_player) || !PetLootConfig.Enabled || !IsOn(_player))
         {
+            Finish(pet);
+            return true;
+        }
+
+        // the looter changed (a pet was called or dismissed): the old one goes back to its owner
+        if (_looter != pet->GetGUID())
+        {
+            if (_moved)
+                if (Creature* old = ObjectAccessor::GetCreature(*_player, _looter))
+                    if (old->IsAlive() && !old->GetVictim())
+                        Finish(old);
+
+            _looter = pet->GetGUID();
+            _moved = false;
+            _target.Clear();
+        }
+
+        if (IsFighting(_player, pet))
+        {
+            // set out only once the fight is over; one that is attacked on the way fights, and its AI takes it from there
+            if (!_moved && _combatChecks++ < CombatWaitChecks)
+                return Again();
+
+            _moved = false;
             Finish(pet);
             return true;
         }
@@ -281,15 +339,24 @@ private:
 
         if (pet && _moved)
         {
+            // as PetAI's own return to the owner: following again once it gets there
+            if (pet->IsPet() && pet->GetCharmInfo())
+            {
+                pet->GetCharmInfo()->SetIsFollowing(false);
+                pet->GetCharmInfo()->SetIsReturning(true);
+            }
+
             Minion const* minion = pet->HasUnitTypeMask(UNIT_MASK_MINION) ? static_cast<Minion const*>(pet) : nullptr;
             pet->GetMotionMaster()->MoveFollow(_player, PET_FOLLOW_DIST, minion ? minion->GetFollowAngle() : PET_FOLLOW_ANGLE);
         }
     }
 
     Player* _player;                            // owns the event
+    ObjectGuid _looter;
     ObjectGuid _target;
     GuidSet _done;
     uint32 _checks = 0;
+    uint32 _combatChecks = 0;
     bool _moved = false;
 };
 
@@ -375,7 +442,7 @@ public:
 
         for (ObjectGuid const& tapper : creature->GetTapList())
             if (Player* player = ObjectAccessor::GetPlayer(*creature, tapper))
-                if (!player->GetCritterGUID().IsEmpty() && !player->GetSession()->IsBot())
+                if (HasLooter(player) && !player->GetSession()->IsBot())
                     StartRun(player);
     }
 };
