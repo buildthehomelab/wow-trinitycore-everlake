@@ -286,7 +286,8 @@ bool ReagentBankMgr::CanDeposit(Player* player, Item const* item, uint32 categor
 std::vector<Item*> ReagentBankMgr::GetDepositableItems(Player* player, uint32 category, bool bulk) const
 {
     std::vector<Item*> items;
-    player->ForEachItem(ItemSearchLocation::Inventory, [&](Item* item)
+    // the reagent bag (slot 34) is its own location, outside the backpack and the four bag slots
+    player->ForEachItem(ItemSearchLocation::Inventory | ItemSearchLocation::ReagentBank, [&](Item* item)
     {
         if (CanDeposit(player, item, category, bulk))
             items.push_back(item);
