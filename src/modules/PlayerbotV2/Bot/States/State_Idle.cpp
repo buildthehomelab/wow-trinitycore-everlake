@@ -3022,8 +3022,7 @@ static bool UnpulledPackMob(BotSnapshotView const& s, NearbyUnit const& u, Dunge
             if (ie == u.entry) return false;
     if (ai)
     {
-        if (u.guid == ai->last_engage_target() &&
-            now_ms - ai->last_engage_at_ms() < ai->last_engage_shield_ms()) return false;
+        if (ai->engage_shielded(u.guid, now_ms)) return false;   // the last target's shield or one of the last 8 give-ups
         if (ai->start_attack_recently_refused(u.guid.GetCounter(), now_ms)) return false;
         if (ai->pack_pull_gate().Get(u.guid.GetCounter(), now_ms) == PackPullGate::Verdict::Gated) return false;
         if (u.is_cc_locked && !u.cc_caster.IsEmpty())
@@ -12299,8 +12298,7 @@ bool DungeonDispatch(BotSnapshotView const& s, BotAI& ai,
                     // skips the same target). Both mismatch scenarios observed live
                     // in Deadmines: opener_give_up on an unkillable mob, and
                     // start_attack ServerRefused on an immune target.
-                    if (u.guid == ai.last_engage_target() &&
-                        now_ms - ai.last_engage_at_ms() < ai.last_engage_shield_ms()) continue;
+                    if (ai.engage_shielded(u.guid, now_ms)) continue;   // the last target's shield or one of the last 8 give-ups
                     if (ai.start_attack_recently_refused(u.guid.GetCounter(), now_ms)) continue;
                     if (ai.pack_pull_gate().Get(u.guid.GetCounter(), now_ms) == PackPullGate::Verdict::Gated) continue;   // as tank_pull_next
                     const float dx = u.x - bx_adv;
@@ -13320,8 +13318,7 @@ bool DungeonDispatch(BotSnapshotView const& s, BotAI& ai,
                     // the same unreachable mob on the very next tick (stop_attack
                     // clears the combat path but note_engage is single-target and
                     // not consulted here). Checking the shield prevents the loop.
-                    if (u.guid == ai.last_engage_target() &&
-                        now_ms - ai.last_engage_at_ms() < ai.last_engage_shield_ms()) continue;
+                    if (ai.engage_shielded(u.guid, now_ms)) continue;   // the last target's shield or one of the last 8 give-ups
                     // Skip targets with a live start_attack ServerRefused lockout
                     // (immune / phased / faction-locked at Player::Attack level).
                     // start_attack() will return false for this target for 30s
@@ -20449,6 +20446,40 @@ bool AutoactDispatch(BotSnapshotView const& s, BotAI& ai,
             }
         }
 
+        // ---- Quest spell-cast objective (CRITERIA_TREE asking for a cast, idle:quest_cast_at_focus) ----
+        // Zephras' "Reading the Ley Lines": cast Read Ley Line next to a ley line (the builder resolved the spell, the focus
+        // and the nearest focus object as the POI). At the focus the bot stands and casts, one try per 15 s; closer than
+        // 80 y it walks there (idle:pursue_quest_goal takes the far band). crowd43: 86 Skyborne held it, none finished.
+        if (s.has_current_objective() && s.current_objective().type == /*CRITERIA_TREE*/ 14 &&
+            s.current_objective().cast_spell != 0)
+        {
+            auto const& obj = s.current_objective();
+            auto const& poi = s.current_objective_poi();
+            const uint32 now_ms = s.published_at_ms();
+            const float pdx = poi.x - bx, pdy = poi.y - by;
+            const float pd2 = pdx * pdx + pdy * pdy;
+            const bool at_focus = !obj.cast_focus || (poi.valid && poi.map_id == s.map_id() && pd2 <= 4.0f * 4.0f);
+            const uint64 retry_key = (uint64(1) << 63) | obj.id;   // WanderToNode's 15 s, kept apart from object guids
+            if (at_focus)
+            {
+                if (s.is_moving())
+                    emit.stop_movement();
+                else if (!ai.action_recently_tried(BotAI::ActionKind::WanderToNode, retry_key, now_ms) &&
+                         emit.cast(obj.cast_spell, s.guid()))
+                    ai.note_action_retry(BotAI::ActionKind::WanderToNode, retry_key, now_ms);
+                ai.set_last_rule_fired("idle:quest_cast_at_focus");
+                return true;
+            }
+            if (poi.valid && poi.map_id == s.map_id() && pd2 <= 80.0f * 80.0f &&
+                !ai.action_recently_tried(BotAI::ActionKind::WanderToNode, retry_key ^ 1u, now_ms) &&
+                emit.move_to(poi.x, poi.y, poi.z, /*run*/ true))
+            {
+                ai.note_action_retry(BotAI::ActionKind::WanderToNode, retry_key ^ 1u, now_ms);
+                ai.set_last_rule_fired("idle:quest_cast_walk");
+                return true;
+            }
+        }
+
         // ---- Quest TALKTO objective execution rule (2-phase) ----
         // For QUEST_OBJECTIVE_TALKTO (type=3): emit InteractWithNpc to open
         // the gossip menu. Most NPCs credit on Hello (the OnGossipHello
@@ -20595,12 +20626,28 @@ bool AutoactDispatch(BotSnapshotView const& s, BotAI& ai,
             const auto& at = s.current_objective_areatrigger();
             const float dx = at.x - bx, dy = at.y - by;
             const float dsq = dx*dx + dy*dy;
-            // Inside? — server fires credit on its own per-tick world update;
-            // we just need to wait one snapshot cycle. Mark fired with an
-            // ":in" suffix so /history shows the bot is on-trigger.
+            // Inside: report the entry. The server gives quest credit for a world area trigger only when the client sends
+            // CMSG_AREA_TRIGGER (WorldSession::HandleAreaTriggerOpcode), and a bot has no client, so standing inside never
+            // gave credit. API::enter_area_trigger checks the bot is in the volume; at most every 3 s per bot. Ported from
+            // the Forever fork (Lauris Mikulāns, LatvjuAvs/TrinityCore 536f3e49f5). ":in" shows in /history.
             const float arrived = at.radius > 2.f ? (at.radius - 2.f) : at.radius;
             if (dsq <= arrived * arrived)
             {
+                {
+                    static std::mutex s_at_mtx;
+                    static std::unordered_map<BotId, uint32> s_at_ms;
+                    uint32 const at_now = s.published_at_ms();
+                    bool due = false;
+                    {
+                        std::lock_guard<std::mutex> lk(s_at_mtx);
+                        if (s_at_ms.size() > 4096) s_at_ms.clear();
+                        uint32& last = s_at_ms[s.bot_id()];
+                        if (!last || at_now - last >= 3000u) { last = at_now ? at_now : 1u; due = true; }
+                    }
+                    if (due && emit.enter_area_trigger(at.entry))
+                        TC_LOG_INFO("playerbot.v2", "[quest_areatrigger] {} enters area trigger {} for quest {}", s.name(), at.entry,
+                            s.raw().quest_log.current_quest_id);
+                }
                 ai.set_last_rule_fired("idle:quest_areatrigger:in");
                 return true;
             }
@@ -21377,7 +21424,7 @@ bool AutoactDispatch(BotSnapshotView const& s, BotAI& ai,
                 // Skipped in BG / instance (server rejects there).
                 if (!s.in_battleground() &&
                     s.can_hearth() &&
-                    s.homebind_map_id() != 0 &&
+                    s.has_homebind() &&   // was homebind_map_id() != 0: never true on Eastern Kingdoms (map 0)
                     s.homebind_map_id() == poi.map_id)
                 {
                     emit.hearth();
@@ -22460,7 +22507,7 @@ bool AutoactDispatch(BotSnapshotView const& s, BotAI& ai,
                 // No known-good node within 800y — last resort: homebind
                 // teleport so the bot isn't frozen off-mesh forever.
                 const auto& tr = s.raw().travel;
-                if (tr.homebind_map_id != 0)
+                if (s.has_homebind())   // was tr.homebind_map_id != 0: never true on Eastern Kingdoms (map 0)
                 {
                     emit.emit(TeleportToIntent{
                         tr.homebind_map_id,

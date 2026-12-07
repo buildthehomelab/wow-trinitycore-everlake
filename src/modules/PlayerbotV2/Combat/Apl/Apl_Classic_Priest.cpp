@@ -467,9 +467,11 @@ void DoPowerInfusion(ApPredicateContext const& ctx, BotIntentEmitter& e)
 // Damage only while everyone is healthy and mana is comfortable. The wand
 // costs no mana (it keeps the five-second rule); spells in a raid also wait
 // for a quiet spell at 90%+ mana (ClassicHeal::RaidHealerMayDamage).
+// A healer on its own also pulls with its damage spells: "only once in combat" left a solo Holy priest unable to start any
+// fight. Ported from the Forever fork (Ole Bueker, drsnuggles8/TrinityCore 34a092cda9).
 bool HealerMayWand(ApPredicateContext const& ctx)
 {
-    return HasLiveTarget(ctx) && (ctx.bot.in_combat() || ctx.bot.victim_is_group_target()) && WoundedCount(ctx, 90) == 0 && LowestFriendOrSelf(ctx).hp_pct > 90;
+    return HasLiveTarget(ctx) && (ctx.bot.in_combat() || ctx.bot.victim_is_group_target() || !ctx.bot.in_group()) && WoundedCount(ctx, 90) == 0 && LowestFriendOrSelf(ctx).hp_pct > 90;
 }
 bool HealerMayDps(ApPredicateContext const& ctx)
 {
