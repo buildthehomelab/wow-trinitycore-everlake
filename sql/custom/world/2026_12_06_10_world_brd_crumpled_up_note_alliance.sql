@@ -15,3 +15,7 @@ FROM `creature_loot_template` WHERE `ItemType` = 0 AND `Item` = 11446;
 INSERT INTO `conditions` (`SourceTypeOrReferenceId`, `SourceGroup`, `SourceEntry`, `SourceId`, `ElseGroup`, `ConditionTypeOrReference`, `ConditionTarget`, `ConditionValue1`, `ConditionValue2`, `ConditionValue3`, `ConditionStringValue1`, `NegativeCondition`, `ErrorType`, `ErrorTextId`, `ScriptName`, `Comment`)
 SELECT DISTINCT 10, `Entry`, 11446, 0, 0, 6, 0, 469, 0, 0, '', 0, 0, 0, '', 'A Crumpled Up Note - Alliance only'
 FROM `reference_loot_template` WHERE `ItemType` = 0 AND `Item` = 11446;
+
+-- The note STARTS its quest, so no quest ever needs it: a quest-required row (the Everlake import's 8889/8890) never drops.
+UPDATE `creature_loot_template` SET `QuestRequired` = 0 WHERE `ItemType` = 0 AND `Item` = 11446 AND `QuestRequired` <> 0;
+UPDATE `reference_loot_template` SET `QuestRequired` = 0 WHERE `ItemType` = 0 AND `Item` = 11446 AND `QuestRequired` <> 0;
