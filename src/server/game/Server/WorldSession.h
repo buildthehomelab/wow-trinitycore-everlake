@@ -1467,6 +1467,7 @@ class TC_GAME_API WorldSession
         void HandleSetFactionInactiveOpcode(WorldPackets::Character::SetFactionInactive& packet);
 
         void HandleUpdateAccountData(WorldPackets::ClientConfig::UserClientUpdateAccountData& packet);
+        bool TryHandleMisnumberedAccountData(WorldPacket const& packet);
         void HandleRequestAccountData(WorldPackets::ClientConfig::RequestAccountData& request);
         void HandleSetAdvancedCombatLogging(WorldPackets::ClientConfig::SetAdvancedCombatLogging& setAdvancedCombatLogging);
         void HandleSetActionButtonOpcode(WorldPackets::Spells::SetActionButton& packet);
