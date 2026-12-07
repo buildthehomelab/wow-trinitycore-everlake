@@ -2494,7 +2494,7 @@ void WorldSession::HandleAlterAppearance(WorldPackets::Character::AlterApperance
         if (packet.CustomizedChrModelID)
         {
             ChrCustomizationOptionEntry const* option = sChrCustomizationOptionStore.LookupEntry(optionId);
-            return option && option->ChrModelID == packet.CustomizedChrModelID;
+            return option && int32(option->ChrModelID) == packet.CustomizedChrModelID;
         }
 
         return isRaceModelOption(oldSex, optionId) || isRaceModelOption(newSex, optionId);
