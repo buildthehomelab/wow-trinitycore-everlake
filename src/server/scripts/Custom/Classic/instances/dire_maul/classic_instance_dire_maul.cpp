@@ -24,6 +24,7 @@
 //         go_warpwood_pod
 
 #include "ScriptMgr.h"
+#include "Containers.h"
 #include "Creature.h"
 #include "GameObject.h"
 #include "GameObjectAI.h"
@@ -51,6 +52,7 @@
 #include <array>
 #include <list>
 #include <memory>
+#include <vector>
 
 namespace
 {
@@ -417,6 +419,13 @@ public:
         {
             switch (type)
             {
+                case DATA_TRIBUTE_PENALTY:
+                {
+                    // WoW Forever: each penalty takes one blue out of the Gordok Tribute chest (3 at most, 1 at least)
+                    if (GetData(TYPE_GORDOK_TRIBUTE) != DONE)
+                        ++m_uiTributePenalties;
+                    return;
+                }
                 case TYPE_CRISTAL_EVENT:
                 {
                     if (data == DONE)
@@ -503,6 +512,13 @@ public:
                             return;
 
                         m_uiFinalGuardAliveCount = m_uiGuardAliveCount;
+
+                        // WoW Forever: Captain Kromcrush still alive at his post (not sent away) is a penalty
+                        if (GetData(TYPE_GORDOK_OGRE_SUIT) != DONE)
+                            if (Creature* kromcrush = instance->GetCreature(m_uiCaptainKromcrushGUID))
+                                if (kromcrush->IsAlive())
+                                    ++m_uiTributePenalties;
+
                         DoRespawnGameObject(m_uiGordokTributeGUID);
                         m_bIsGordokTributeRespawned = true;
                     }
@@ -582,6 +598,9 @@ public:
 
             if (type == DATA_FINAL_GUARD_ALIVE_COUNT)
                 return m_uiFinalGuardAliveCount;
+
+            if (type == DATA_TRIBUTE_PENALTY)
+                return m_uiTributePenalties;
 
             if (type < INSTANCE_DIRE_MAUL_MAX_ENCOUNTER)
                 return m_auiEncounter[type];
@@ -668,6 +687,7 @@ public:
         // North
         uint32 m_uiGuardAliveCount = 6;
         uint32 m_uiFinalGuardAliveCount = 6;
+        uint32 m_uiTributePenalties = 0;
         ObjectGuid m_uiTendrisGUID;
         ObjectGuid m_uiOldIronbarkGUID;
         ObjectGuid m_uiSlipKikGUID;
@@ -1346,6 +1366,13 @@ struct classic_boss_guards : public ScriptedAI
         m_uiCombatBugTimer = 0;
     }
 
+    void JustReachedHome() override
+    {
+        // WoW Forever: a guard that resets (fought, then went home) is a tribute penalty
+        if (pInstance && !me->HasAura(SPELL_ICE_LOCK))
+            pInstance->SetData(DATA_TRIBUTE_PENALTY, 1);
+    }
+
     void JustDied(Unit* /*killer*/) override
     {
         // Guards no longer drop loot after contributing to the Tribute
@@ -1469,6 +1496,54 @@ struct classic_boss_guards : public ScriptedAI
 /*######
 ## go_fixed_trap
 ######*/
+
+// WoW Forever: the Gordok Tribute chest holds 3 blues (picked at random from the ones it rolls), one less for each penalty of the run (a guard, the Captain or the
+// King reset, or the Captain left at his post), 1 at least. Wowhead Forever news 383989 (testers' findings, not a Blizzard note).
+struct classic_go_gordok_tribute : public GameObjectAI
+{
+    classic_go_gordok_tribute(GameObject* go) : GameObjectAI(go) { }
+
+    bool _trimmed = false;
+
+    void OnLootStateChanged(uint32 state, Unit* unit) override
+    {
+        if (_trimmed || state != GO_ACTIVATED || !unit)
+            return;
+
+        Player* player = unit->ToPlayer();
+        InstanceScript* pInstance = me->GetInstanceScript();
+        if (!player || !pInstance)
+            return;
+
+        Loot* loot = me->GetLootForPlayer(player);
+        if (!loot)
+            return;
+
+        _trimmed = true;
+        uint32 penalties = pInstance->GetData(DATA_TRIBUTE_PENALTY);
+        uint32 allowed = penalties >= 2 ? 1 : 3 - penalties;
+        // The blues the loot rolled (the realm's table gives four at 100%); a random 'allowed' of them stay.
+        std::vector<LootItem*> blues;
+        for (LootItem& item : loot->items)
+        {
+            if (item.is_looted || item.type != LootItemType::Item)
+                continue;
+
+            ItemTemplate const* proto = sObjectMgr->GetItemTemplate(item.itemid);
+            if (proto && proto->GetQuality() == ITEM_QUALITY_RARE)
+                blues.push_back(&item);
+        }
+
+        Trinity::Containers::RandomShuffle(blues);
+        for (size_t i = allowed; i < blues.size(); ++i)
+        {
+            blues[i]->is_looted = true;
+            blues[i]->is_blocked = false;
+            if (loot->unlootedCount)
+                --loot->unlootedCount;
+        }
+    }
+};
 
 struct classic_go_fixed_trap : public GameObjectAI
 {
@@ -1613,6 +1688,13 @@ struct classic_boss_kromcrush : public ScriptedAI
             me->Say(SAY_GUARD_BETRAYED, LANG_UNIVERSAL);
             ClassicDMClearLoot(me);
         }
+    }
+
+    void JustReachedHome() override
+    {
+        // WoW Forever: the Captain resetting is a tribute penalty
+        if (pInstance)
+            pInstance->SetData(DATA_TRIBUTE_PENALTY, 1);
     }
 
     void EnterEvadeMode(EvadeReason why) override
@@ -2456,6 +2538,7 @@ void AddSC_classic_instance_dire_maul()
     RegisterCreatureAI(classic_boss_guards);
     RegisterGameObjectAI(classic_go_broken_trap);
     RegisterGameObjectAI(classic_go_fixed_trap);
+    RegisterGameObjectAI(classic_go_gordok_tribute);
     RegisterCreatureAI(classic_boss_kromcrush);
 
     // DM East
