@@ -100,13 +100,14 @@ class classic_spell_rog_blade_flurry : public AuraScript
 };
 
 // 14185 - Preparation: "When activated, this ability immediately finishes the cooldown on your Evasion, Sprint, Vanish, Cold Blood and
-// Premeditation abilities." The client spell is a dummy effect on the rogue; every rank of those abilities is reset.
+// Premeditation abilities." The client spell is a dummy effect on the rogue; every rank of those abilities is reset. WoW Forever hotfix
+// of 3 December 2026: Preparation now also resets Shank (Forever Subtlety ability, ranks 1329283 and 1329549).
 class classic_spell_rog_preparation : public SpellScript
 {
     void HandleDummy(SpellEffIndex /*effIndex*/)
     {
         Unit* rogue = GetCaster();
-        for (uint32 spellId : { 5277u, 2983u, 8696u, 11305u, 1856u, 1857u, 14177u, 14183u })
+        for (uint32 spellId : { 5277u, 2983u, 8696u, 11305u, 1856u, 1857u, 14177u, 14183u, 1329283u, 1329549u })
             if (rogue->GetSpellHistory()->HasCooldown(spellId))
                 rogue->GetSpellHistory()->ResetCooldown(spellId, true);
     }
