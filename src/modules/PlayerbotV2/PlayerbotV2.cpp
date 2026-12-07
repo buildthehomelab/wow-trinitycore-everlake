@@ -11,6 +11,7 @@
 #include "Services.h"
 #include "Fleet/RaidSubgroupPlan.h"
 #include "Fleet/AutoRaid.h"
+#include "Fleet/WorldBossResponder.h"   // world-boss response: tick and shutdown
 #include "Bot/BossCheck.h"
 #include "Bot/BotBridge.h"
 #include "Bot/BotRegistry.h"
@@ -163,6 +164,7 @@
 #include <cctype>
 #include <string_view>
 #include "Bot/DeathCause.h"
+#include "Creator/BotCreatorService.h"
 
 #if !TRINITY_PLAYERBOT_V2
 #error "PlayerbotV2 module compiled without TRINITY_PLAYERBOT_V2 defined; CMake misconfiguration"
@@ -1029,6 +1031,10 @@ void Module::Init()
     // client when such a bot came into view). Before any bot logs in.
     BotCharacterFactory::RepairAppearances();
 
+    // ForeverBot Creator: its switches and the cooldowns still running (Creator/README.md). After the migrations above,
+    // which made its tables.
+    Creator::Service().Init(migrations.applied_versions(MigrationTarget::Characters).contains(Creator::kRequiredMigration));
+
     // Load operator-curated world knowledge (roads, cities, danger zones,
     // hubs, vendors, mailboxes, innkeepers, crossroads). Populated via
     // `.playerbot meta add` GM commands during play; consumed by snapshot
@@ -1240,6 +1246,8 @@ void Module::Shutdown()
     // Disband pure-bot groups BEFORE Services::Shutdown() (which tears down the
     // bot-identity registry is_bot() relies on) so they don't persist to the
     // next boot and reload into wedged follow loops.
+    // End any world-boss response first: its orders are cleared and its bot raid groups disbanded by the event itself.
+    ::Playerbot::V2::Fleet::WorldBossResponder::Get().Shutdown();
     DisbandStaleBotGroups(/*purge_pure_bot=*/true, getMSTime());
 
     // #5 Phase 4: join the parallel snapshot-build workers before tearing down
@@ -1885,6 +1893,7 @@ void Module::OnWorldUpdate(std::chrono::milliseconds diff)
     static TickId      next_tick    = 1;
     total += diff;
     BotLanguage::Update();   // the login queries for the players' client language
+    Creator::Service().Update();   // ForeverBot Creator: the database answers of its writes (new companions, renames, looks)
     BotCommandParser::TickRaidResets();   // "raid reset": close the emptied instances, then clear the locks
     {
         static std::chrono::milliseconds last_hint_check{0};
@@ -3027,6 +3036,10 @@ void Module::OnWorldUpdate(std::chrono::milliseconds diff)
     //     when guild slots are open + sweeps stale name reservations
     //     + aborts founders that exceeded the 30-min FSM budget.
     Services::Guilds().Tick(getMSTime());
+
+    // 2b'. World-boss response (Fleet/WorldBossResponder): spots world bosses in the open world, steps the running events and
+    //      gives the reserved bots their orders. Internally 1 s rate-limited (spawn scan every 2 s).
+    ::Playerbot::V2::Fleet::WorldBossResponder::Get().Tick(getMSTime());
 
     // 2c. Craft-order board tick (#4B-2). Ages out stale Claimed orders
     //     (timeout -> Fail + refund so escrow can't be trapped behind a stuck

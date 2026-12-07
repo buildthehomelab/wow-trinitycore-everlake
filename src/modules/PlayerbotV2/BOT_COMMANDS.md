@@ -429,6 +429,12 @@ World bots are ambient characters with no owner (`Playerbot.World.Enable = 1` sp
   Russian.
 - Hostile-faction world bots can be placed near you (`Playerbot.World.FriendlyPct` and the per-zone `*FriendlyPct` keys, all 100 = none by default); lower them to
   get them (they fight on a PvP realm).
+- **World bosses** (`Playerbot.WorldBoss.*`): a living world boss in the open world that fights (or has stood ready 60 s) draws
+  one raid group of free level 55+ world bots per faction (10-20 bots within 500 y, once per boss and faction every 15 min). They
+  gather near it, attack only when at least 10 have arrived (tanks first), and go back to their own life when the boss dies, resets,
+  despawns or the event times out. Players' groups and companions are never drafted. GM: `.playerbot worldboss status`,
+  `.playerbot worldboss start [entry]` (selected creature or entry; world bosses only), `.playerbot worldboss stop`. Log `[world_boss]`.
+  See `docs/playerbot/WORLD_BOSS_RESPONSE.md`.
 
 ## 12. Config keys
 
@@ -496,6 +502,7 @@ The module logs nothing unless `Logger.playerbot.v2=3` is set. Grep the server l
 | `[owner_order]` | Every order a bot receives: source (whisper, party), raw text, resulting order state; unrecognised or refused (not the owner) lines are throttled per bot. Start here when a bot "ignores" you. |
 | `[ping]`, `[ping_send]` | A player's ping and what his bots did with it; a ping a bot sent and why. |
 | `[pull_back]` | Which tank was chosen for a pull back and why; every other bot holds. |
+| `[world_boss]` | World-boss response: spotted, group formed (roles), engages, released, event ended (reason); per-second lines with `Playerbot.WorldBoss.Debug = 1`. |
 | `[tank_lead]` | Tank leads: who turned it on, paused or off and for how many bots, the tank waiting for the player (`waits for X: 75y behind`), the lead ending when the bot left the dungeon. With `[tank_advance] ... blocked gate=` for the other holds. |
 | `[fallback]` | A bot's rally slot and rank when it falls back, and its arrival. |
 | `[assign]` | Icon assignments: the raw order, the stored result. |
@@ -508,7 +515,7 @@ The module logs nothing unless `Logger.playerbot.v2=3` is set. Grep the server l
 | `[quest]` | A quest order the parser handed to `QuestOrders` (`[owner_order] [quest] ...`). |
 | `[InstanceCap]` | Group larger than the map holds. |
 | `[say_reply]` | A world bot's answer to a player's /say. |
-| `[lazykey]` | Every press of the lazy key (not the warlock's, that is `[lazy]`): the spell, the rule that chose it, the server's answer, role, tree and resources. |
+| `module.lazykey` | Every lazy-key press (the LazyKey module, also for `.playerbot lazy`): the spell, the rule that chose it, the server's answer. Turn it on with `Logger.module.lazykey=2,Server`. |
 | `[world]` | Spawner status line every 60 s. |
 | `[death-recovery]`, `[raid_pull]`, `[raid_tank]`, `[solo_flee]`, `[bg_queue]`, `[cast_speed]`, `[GroupRelogin]` | Corpse runs, raid pulls and tanking, fleeing, battleground queues, cast pacing, bots re-joining after your login. |
 

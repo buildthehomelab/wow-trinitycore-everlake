@@ -13,6 +13,7 @@
 #include "BotGuildMgr.h"
 #include "BotAccountMgr.h"          // companion (non-pool account) exemption
 #include "OwnerRegistry.h"          // companion (owner-bound) exemption
+#include "WorldBossResponder.h"     // world-boss response: settings and the formed group
 
 #include "DB2Stores.h"
 #include "../LfgBotFill.h"
@@ -35,6 +36,7 @@
 #include "DatabaseEnv.h"
 
 #include <algorithm>
+#include <cmath>
 #include <unordered_map>
 
 namespace Playerbot::V2 {
@@ -167,6 +169,7 @@ std::vector<uint64> BotGroupBuilder::PickCandidates(GroupRequest const& req)
     // bots for the requested role slots instead of taking whatever the
     // registry iteration order yields first (which was all-DPS in practice).
     std::vector<uint64> pool;
+    std::vector<float> pool_dist;   // world boss: distance to the boss, to draft the nearest first
     pool.reserve(req.required * 4);
     // why bots of the right faction and level were not taken (logged for an arena team that cannot be made)
     struct { uint32 fits = 0, not_free = 0, deserter = 0, in_bg = 0, in_dungeon = 0, owned = 0; } why;
@@ -191,8 +194,22 @@ std::vector<uint64> BotGroupBuilder::PickCandidates(GroupRequest const& req)
         ++why.fits;
 
         // The shared eligibility rule (BotPool.h): never a companion, a real player's alt, a bot in an instance, or a
-        // resident the world spawner holds for a player.
-        if (::Playerbot::Pool::CheckFreeBot(p, id) != ::Playerbot::Pool::Verdict::Free) { ++why.not_free; return; }
+        // resident the world spawner holds for a player. The world-boss draft may take a placed resident (it holds it as reserved
+        // and hands it back); never one reserved for another boss.
+        ::Playerbot::Pool::FreeFacts const facts = ::Playerbot::Pool::FreeFactsOf(p, id);
+        ::Playerbot::Pool::Verdict const verdict = req.world_boss ? ::Playerbot::Pool::CheckDraftableForWorldBoss(facts)
+                                                                 : ::Playerbot::Pool::CheckFree(facts);
+        if (verdict != ::Playerbot::Pool::Verdict::Free) { ++why.not_free; return; }
+        float dist = 0.f;
+        if (req.world_boss && req.near_radius > 0.f)
+        {
+            WorldBoss::Candidate c;
+            c.level = p->GetLevel();
+            c.faction = FactionMaskBit(BotFactionIndex(p));
+            c.map = p->GetMapId();
+            c.dist = dist = std::hypot(p->GetPositionX() - req.near_x, p->GetPositionY() - req.near_y);
+            if (!WorldBoss::Draftable(c, req.level_min, req.faction_mask, req.near_map, req.near_radius)) return;
+        }
 
         // Availability filters: never pull a bot that's mid-fight, sitting
         // under a Deserter debuff, or already parked in a BG/arena queue
@@ -211,11 +228,27 @@ std::vector<uint64> BotGroupBuilder::PickCandidates(GroupRequest const& req)
             if (!Services::Accounts().is_pool_account(bsess->GetAccountId())) { ++why.owned; return; }
 
         pool.push_back(id);
+        pool_dist.push_back(dist);
     });
     if (req.source == CoordSignal::ArenaTeamForming && pool.size() < req.required)
         TC_LOG_INFO("playerbot.v2", "[arena] bots of the faction and level: {}; taken elsewhere: {} not free (world spawner, "
             "instance), {} deserter, {} in a battleground or its queue, {} in a dungeon, {} owned; free: {}",
             why.fits, why.not_free, why.deserter, why.in_bg, why.in_dungeon, why.owned, pool.size());
+
+    // World boss: nearest first, so the role pick below (Fleet::PickGroupRoles, stable) prefers near bots among equals and the backfill takes the
+    // nearest of the rest. Fewer than the minimum: no group at all.
+    if (req.world_boss)
+    {
+        std::vector<size_t> order(pool.size());
+        for (size_t i = 0; i < order.size(); ++i) order[i] = i;
+        std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) { return pool_dist[a] < pool_dist[b]; });
+        std::vector<uint64> sorted;
+        sorted.reserve(pool.size());
+        for (size_t i : order) sorted.push_back(pool[i]);
+        pool.swap(sorted);
+        if (picked.size() + pool.size() < req.min_required)
+            return {};
+    }
 
     // Role balancing: when the request names role places, the tank and healer places go to the bots whose spec plays the role,
     // then to the classes that can (Fleet/GroupRolePick.h); the damage places prefer damage specs; the rest backfills in registry
@@ -273,7 +306,7 @@ uint32 BotGroupBuilder::BuildGroup(GroupRequest const& req, uint64* leader_out)
             cands.size(), uint32(req.required), req.faction_mask, uint32(req.level_min), uint32(req.level_max), logging_in);
         return 0;
     }
-    if (cands.size() < 2)        // can't form a group of one
+    if (cands.size() < std::max<size_t>(2, req.min_required))   // can't form a group of one (nor one under the asked minimum)
         return 0;
 
     // Cap to required size.
@@ -687,16 +720,56 @@ void BotGroupBuilder::OnOwnerSquadAssemble(CoordEvent const& ev)
 
 void BotGroupBuilder::OnWorldBossSpotted(CoordEvent const& ev)
 {
-    // World-boss response: grab nearby max-level bots. Publisher is
-    // stubbed (no world-boss detection exists yet); this handler is
-    // wired so the day the publisher lands, response is automatic.
+    // World-boss response (Fleet/WorldBossResponder, docs/playerbot/WORLD_BOSS_RESPONSE.md): one raid group of free world bots of
+    // the event's faction, MinBots..MaxBots, of MinLevel and up, within DetectionRadius of the boss, nearest first, with tanks and
+    // healers (WorldBoss::RoleMixFor). The responder accepts the group and reserves its members, or refuses it (then it is
+    // disbanded here). The gathering and the attack are the responder's; DrainPending has nothing to do for this signal.
+    Fleet::WorldBossResponder& responder = Fleet::WorldBossResponder::Get();
+    WorldBoss::Settings const s = responder.SettingsNow();
+    if (!s.enable || ev.target_low == 0)
+        return;
+    WorldBoss::RoleMix const mix = WorldBoss::RoleMixFor(s.max_bots);
     GroupRequest req{};
     req.source       = ev.kind;
-    req.required     = 20;       // raid-sized group for a world boss
+    req.required     = uint8(s.max_bots);
+    req.min_required = uint8(s.min_bots);
+    req.want_tank    = mix.tanks;
+    req.want_healer  = mix.healers;
+    req.want_dps     = mix.dps;
     req.faction_mask = ev.faction_mask;
-    req.level_min    = 60;       // max-level only — placeholder
+    req.level_min    = ev.level_min ? ev.level_min : s.min_level;
     req.content_id   = ev.content_id;
-    BuildGroup(req);
+    req.world_boss   = true;
+    req.near_map     = ev.map_id;
+    req.near_x       = ev.x;
+    req.near_y       = ev.y;
+    req.near_radius  = s.detection_radius;
+
+    uint64 leader_low = 0;
+    uint32 const added = BuildGroup(req, &leader_low);
+    Player* leader = leader_low ? ObjectAccessor::FindConnectedPlayer(ObjectGuid::Create<HighGuid::Player>(leader_low)) : nullptr;
+    Group* g = leader ? leader->GetGroup() : nullptr;
+    if (added == 0 || !g)
+    {
+        responder.OnFormFailed(ev.target_low, ev.faction_mask);
+        return;
+    }
+    std::vector<uint64> members;
+    members.push_back(leader_low);
+    for (auto const& slot : g->GetMemberSlots())
+        if (slot.guid.GetCounter() != leader_low)
+            members.push_back(slot.guid.GetCounter());
+    if (!responder.OnGroupFormed(ev.target_low, ev.faction_mask, leader_low, g->GetGUID().GetCounter(), members))
+    {
+        // Too small after the invites (or the event ended meanwhile): no half group is left behind.
+        g->Disband();
+        responder.OnFormFailed(ev.target_low, ev.faction_mask);
+        return;
+    }
+    // The pending-finish record BuildGroup stamped has nothing to fire for a world boss: drop it now.
+    pending_finish_.erase(std::remove_if(pending_finish_.begin(), pending_finish_.end(),
+        [&](PendingFinish const& pf) { return pf.leader_low == leader_low && pf.source == CoordSignal::WorldBossSpotted; }),
+        pending_finish_.end());
 }
 
 void BotGroupBuilder::OnMPlusKeyForming(CoordEvent const& ev)

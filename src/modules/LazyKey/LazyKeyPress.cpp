@@ -1,16 +1,32 @@
-// One-button rotation for every class but the warlock: gathers the facts for LazyKey::Pick (Combat/LazyKey.h) from the live Player and
-// casts the answer through the bot API (highest known rank, range / facing / stun / silence gates). World thread only (the command and
-// add-on handlers run there).
+/*
+ * This file is part of the TrinityCore Project. See AUTHORS file for Copyright information
+ *
+ * This program is free software; you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License as published by the
+ * Free Software Foundation; either version 2 of the License, or (at your
+ * option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful, but WITHOUT
+ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+ * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
+ * more details.
+ *
+ * You should have received a copy of the GNU General Public License along
+ * with this program. If not, see <http://www.gnu.org/licenses/>.
+ */
+
+
+// One-button rotation for every class but the warlock: gathers the facts for LazyKey::Pick (LazyKeyRules.h) from the live Player and
+// casts the answer (LazyKeyGame.h: highest known rank, a cast with the server's own checks). World thread only (the command runs there).
 //
 // A spell the server refuses (no mana, no proc, wrong stance or weapon) is taken out of the choice for a few seconds and the press picks
 // again, so a missing proc or resource never holds the rotation back. A cast that costs no global cooldown (Heroic Strike, Maul, trinket-like
 // cooldowns, Auto Shot) is followed by the next pick in the same press. Melee classes start their swing and the pet joins the fight.
 
-#include "LazyKey.h"
+#include "LazyKeyPress.h"
 
-#include "Api/ClassicSpec.h"
-#include "Bot/ClassTables.h"
-#include "Combat/LazyKey.h"
+#include "LazyKeyGame.h"
+#include "LazyKeyRules.h"
 #include "Creature.h"
 #include "DB2Stores.h"
 #include "GameTime.h"
@@ -22,19 +38,22 @@
 #include "Log.h"
 #include "Map.h"
 #include "Pet.h"
-#include "PlayerbotAPI.h"
 #include "Player.h"
 #include "SharedDefines.h"
 #include "Spell.h"
+#include "TemporarySummon.h"
 #include "SpellAuraDefines.h"
 #include "SpellAuras.h"
+#include "SpellHistory.h"
 #include "SpellInfo.h"
 #include "SpellMgr.h"
 #include "World.h"
 
+#include <algorithm>
+#include <chrono>
 #include <unordered_map>
 
-namespace Playerbot {
+namespace LazyKeyModule {
 
 namespace {
 
@@ -47,25 +66,8 @@ constexpr int    kMaxPicks    = 6;
 
 int32 Pct(int64 value, int64 max) { return max > 0 ? int32(value * 100 / max) : 100; }
 
-// Power in the units the client shows (TC keeps rage x10): the rules compare against "15 rage".
-int32 DisplayPower(Player const* p, Powers power)
-{
-    int32 raw = p->GetPower(power);
-    if (PowerTypeEntry const* pt = sDB2Manager.GetPowerTypeEntry(power))
-        if (pt->DisplayModifier > 1)
-            raw /= pt->DisplayModifier;
-    return raw;
-}
-
 // Per player: spell id -> game time (ms) until which the spell is left out.
 std::unordered_map<uint64, std::unordered_map<uint32, uint32>> s_blocked;
-
-char const* SpellText(uint32 id)
-{
-    SpellInfo const* info = sSpellMgr->GetSpellInfo(id, DIFFICULTY_NONE);
-    char const* name = info && info->SpellName ? (*info->SpellName)[sWorld->GetDefaultDbcLocale()] : nullptr;
-    return name && *name ? name : "spell";
-}
 
 LazyKey::Form FormOf(Player const* p)
 {
@@ -94,12 +96,15 @@ LazyKey::Role RoleOf(Player const* p, std::string const& arg, uint32 spec)
         return Role::Heal;
     if (arg == "dps" || arg == "damage")
         return Role::Dps;
-    uint8 const cls = p->GetClass();
-    if (IsTankSpec(cls, uint16(spec)))
+    // Feral talents serve the cat and the bear alike: a druid in Bear Form tanks, any other form (or none) plays the cat.
+    if (p->GetClass() == CLASS_DRUID && spec == 103 && FormOf(p) == LazyKey::Form::Bear)
         return Role::Tank;
-    if (IsHealerSpec(cls, uint16(spec)))
-        return Role::Heal;
-    return Role::Dps;
+    switch (RoleOfSpec(p->GetClass(), spec))
+    {
+        case SpecRole::Tank:   return Role::Tank;
+        case SpecRole::Healer: return Role::Heal;
+        default:               return Role::Dps;
+    }
 }
 
 bool HasWand(Player const* p)
@@ -126,12 +131,10 @@ std::string LazyKeyPress(Player* p, std::string const& roleArg)
     if (spells.empty())
         return "Lazy key: there is no rotation for your class.";
 
-    API api(p);
-
     Unit* target = p->GetSelectedUnit();
     bool const valid_target = target && target->IsAlive() && p->IsValidAttackTarget(target);
 
-    uint32 const spec = ::Playerbot::Classic::EffectiveSpecId(p);
+    uint32 const spec = EffectiveSpecId(p);
     LazyKey::Input in;
     in.cls  = cls;
     in.role = RoleOf(p, roleArg, spec);
@@ -139,9 +142,9 @@ std::string LazyKeyPress(Player* p, std::string const& roleArg)
     in.tree = LazyKey::TreeOfSpec(cls, spec);
 
     // The heal target: the most hurt friendly player in reach, the player included.
-    Player const* healee = nullptr;
+    Player* healee = nullptr;
     int32 lowest = 101;
-    auto consider = [&](Player const* m)
+    auto consider = [&](Player* m)
     {
         if (!m || !m->IsAlive() || m->GetMap() != p->GetMap())
             return;
@@ -159,22 +162,92 @@ std::string LazyKeyPress(Player* p, std::string const& roleArg)
     consider(p);
     if (Group const* g = p->GetGroup())
         for (GroupReference const& ref : g->GetMembers())
-            if (Player const* m = ref.GetSource(); m && m != p)
+            if (Player* m = ref.GetSource(); m && m != p)
                 consider(m);
+
+    // The player's own totems (shaman): the spells that made them.
+    std::vector<uint32> totemSpells;
+    for (uint8 slot = SUMMON_SLOT_TOTEM; slot < MAX_TOTEM_SLOT; ++slot)
+        if (!p->m_SummonSlot[slot].IsEmpty())
+            if (Creature const* totem = p->GetMap()->GetCreature(p->m_SummonSlot[slot]); totem && totem->IsAlive())
+                totemSpells.push_back(uint32(*totem->m_unitData->CreatedBySpell));
+    if (cls == CLASS_SHAMAN)
+        for (uint8 slot = SUMMON_SLOT_TOTEM; slot < MAX_TOTEM_SLOT; ++slot)
+            if (!p->m_SummonSlot[slot].IsEmpty())
+            {
+                Creature const* totem = p->GetMap()->GetCreature(p->m_SummonSlot[slot]);
+                TC_LOG_DEBUG("module.lazykey", "[lazykey] {}: totem slot {}: {} alive={} by spell {} at {:.1f} yd", p->GetName(), slot,
+                             totem ? totem->GetEntry() : 0, totem && totem->IsAlive(), totem ? uint32(*totem->m_unitData->CreatedBySpell) : 0,
+                             totem ? p->GetDistance(totem) : -1.0f);
+            }
+    Spell const* channel = p->GetCurrentSpell(CURRENT_CHANNELED_SPELL);
+    uint32 const channelId = channel ? channel->GetSpellInfo()->Id : 0;
+    auto auraFact = [](Aura const* aura, uint32 id)
+    {
+        LazyKey::AuraFact f;
+        f.id = id;
+        f.stacks = std::max<int>({ 1, aura->GetStackAmount(), aura->GetCharges() });
+        f.left_ms = aura->GetDuration();
+        return f;
+    };
+
+    // A next-swing attack already queued (Heroic Strike, Cleave, Raptor Strike) is refused if pressed again: not ready, so the
+    // press goes on to the next spell of the list.
+    Spell const* nextSwing = p->GetCurrentSpell(CURRENT_MELEE_SPELL);
+    uint32 const nextSwingId = nextSwing ? nextSwing->GetSpellInfo()->Id : 0;
 
     for (uint32 id : spells)
     {
-        uint32 const rank = api.highest_known_rank(id);
+        uint32 const rank = HighestKnownRank(p, id);
         if (p->HasSpell(rank))
             in.known.push_back(id);
-        if (api.cast_ready_in_ms(id) == 0)
+        if (IsReady(p, id) && !(nextSwingId && (nextSwingId == rank || nextSwingId == id)))
             in.ready.push_back(id);
-        if (p->HasAura(rank))
+        else if (!in.on_gcd && p->HasSpell(rank))
+            if (SpellInfo const* info = sSpellMgr->GetSpellInfo(rank, DIFFICULTY_NONE))
+                in.on_gcd = info->StartRecoveryCategory && p->GetSpellHistory()->HasGlobalCooldown(info);
+        if (Aura const* aura = p->GetAura(rank))
+        {
             in.on_self.push_back(id);
-        if (valid_target && target->HasAura(rank, p->GetGUID()))
-            in.on_target.push_back(id);
+            in.self_auras.push_back(auraFact(aura, id));
+        }
+        if (valid_target)
+        {
+            if (Aura const* aura = target->GetAura(rank, p->GetGUID()))
+            {
+                in.on_target.push_back(id);
+                in.target_auras.push_back(auraFact(aura, id));
+            }
+            else if (LazyKeyModule::CastRecentlyOn(p, id, target))
+            {
+                // Just cast on it, the aura not seen yet (or a miss): as if up and fresh, so the next press moves on.
+                in.on_target.push_back(id);
+                LazyKey::AuraFact f;
+                f.id = id;
+                f.stacks = 1;
+                SpellInfo const* info = sSpellMgr->GetSpellInfo(rank, DIFFICULTY_NONE);
+                f.left_ms = info && info->GetMaxDuration() > 0 ? info->GetMaxDuration() : 30000;
+                in.target_auras.push_back(f);
+            }
+            // Anyone's, any rank: another warrior's Sunder Armor, another warlock's curse.
+            if (AuraApplication const* app = target->GetAuraApplicationOfRankedSpell(rank))
+                in.target_auras_any.push_back(auraFact(app->GetBase(), id));
+        }
         if (healee && healee->HasAura(rank, p->GetGUID()))
             in.on_healee.push_back(id);
+        if (SpellInfo const* info = sSpellMgr->GetSpellInfo(rank, DIFFICULTY_NONE))
+        {
+            if (int64 const left = std::chrono::duration_cast<Milliseconds>(p->GetSpellHistory()->GetRemainingCooldown(info)).count(); left > 0)
+                in.cd_left.emplace_back(id, int(left));
+            bool const casterState = !info->CasterAuraState || p->HasAuraState(AuraStateType(info->CasterAuraState), info, p);
+            bool const targetState = !info->TargetAuraState || (valid_target && target->HasAuraState(AuraStateType(info->TargetAuraState), info, p));
+            if (casterState && targetState)
+                in.usable.push_back(id);
+        }
+        if (std::ranges::find(totemSpells, rank) != totemSpells.end())
+            in.totems.push_back(id);
+        if (channelId && channelId == rank)
+            in.channeling = id;
     }
     if (p->HasAura(LazyKey::Id::WeakenedSoul))
         in.on_self.push_back(LazyKey::Id::WeakenedSoul);
@@ -186,12 +259,32 @@ std::string LazyKeyPress(Player* p, std::string const& roleArg)
     in.healee_hp_pct  = healee ? lowest : 100;
 
     in.casting        = p->IsNonMeleeSpellCast(false, false, true);
+    if (in.casting)
+        for (CurrentSpellTypes type : { CURRENT_GENERIC_SPELL, CURRENT_CHANNELED_SPELL })
+            if (Spell const* spell = p->GetCurrentSpell(type))
+                in.cast_left_ms = std::max<int>(in.cast_left_ms, spell->GetTimer());
+    in.moving         = p->isMoving();
+    in.swing_left_ms  = int(p->getAttackTimer(BASE_ATTACK));
+    in.points         = TalentPointsPerTree(p);
+    if (Pet const* pet = p->GetPet(); pet && pet->IsAlive())
+        in.pet_hp_pct = Pct(pet->GetHealth(), pet->GetMaxHealth());
+    if (Item const* oh = p->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_OFFHAND))
+        in.offhand_imbued = oh->GetEnchantmentId(TEMP_ENCHANTMENT_SLOT) != 0;
     in.in_combat      = p->IsInCombat();
     in.has_target     = valid_target;
     in.stealthed      = p->HasStealthAura();
     in.auto_shooting  = p->GetCurrentSpell(CURRENT_AUTOREPEAT_SPELL) != nullptr;
     in.wand           = HasWand(p);
     in.has_pet        = p->GetPet() && p->GetPet()->IsAlive();
+    if (p->GetClass() == CLASS_HUNTER)
+    {
+        // Summon Hawk (1293241) summons creature 264850 for 18 s; a third replaces the oldest.
+        std::list<Creature*> hawks;
+        p->GetCreatureListWithEntryInGrid(hawks, 264850, 100.0f);
+        for (Creature const* hawk : hawks)
+            if (hawk->IsAlive() && hawk->IsSummon() && hawk->ToTempSummon()->GetSummonerGUID() == p->GetGUID())
+                ++in.hawks;
+    }
     in.weapon_imbued  = MainHandImbued(p);
     in.level          = int32(p->GetLevel());
     in.hp_pct         = Pct(p->GetHealth(), p->GetMaxHealth());
@@ -221,18 +314,32 @@ std::string LazyKeyPress(Player* p, std::string const& roleArg)
             if (target->HasAura(id, p->GetGUID()))
                 in.crusader_judged = true;
         in.target_hp_pct          = Pct(target->GetHealth(), target->GetMaxHealth());
+        in.creature_type          = c ? uint8(target->GetCreatureType()) : 0;
+        in.target_distance        = int(dist);
+        {
+            // Every fighting enemy within 8 yards of the target, the target included: what a cleave, a chain or an area spell there hits.
+            std::list<Unit*> near;
+            Trinity::AnyUnfriendlyUnitInObjectRangeCheck check(target, p, kCloseRange);
+            Trinity::UnitListSearcher<Trinity::AnyUnfriendlyUnitInObjectRangeCheck> searcher(target, near, check);
+            Cell::VisitAllObjects(target, searcher, kCloseRange);
+            in.enemies_near_target = 1;
+            for (Unit const* u : near)
+                if (u != target && u->IsAlive() && u->IsInCombat() && !u->IsTotem() && p->IsValidAttackTarget(u))
+                    ++in.enemies_near_target;
+        }
         for (Unit const* attacker : p->getAttackers())
             if (attacker->IsAlive() && p->GetDistance(attacker) <= kCloseRange)
                 ++in.attackers_close;
 
         // Melee swing and the pet join the fight; neither costs a global cooldown. The swing is armed at any range, like the
         // client's /startattack: it lands once the player is in reach, so a press while closing in (or with every spell on
-        // cooldown) still starts it. Only an enemy: start_attack refuses a friendly or out-of-sight target.
+        // cooldown) still starts it. Only an enemy: StartMeleeAttack refuses a friendly target.
         if (LazyKey::WantsAutoAttack(in) && p->GetVictim() != target)
-            api.start_attack(target->GetGUID());
+            StartMeleeAttack(p, target);
+        // The pet goes in with the first press on an enemy (the press is the pull), not only once the player is in combat.
         Pet* pet = p->GetPet();
-        if (pet && pet->IsAlive() && p->IsInCombat() && pet->GetVictim() != target)
-            api.pet_attack(target->GetGUID());
+        if (pet && pet->IsAlive() && pet->GetVictim() != target)
+            SendPetToAttack(p, target);
     }
     else
     {
@@ -273,33 +380,40 @@ std::string LazyKeyPress(Player* p, std::string const& roleArg)
         }
         if (!pick.spell)
         {
-            TC_LOG_DEBUG("playerbot.v2", "[lazykey] {}: nothing ({}) hp={} mana={} rage={} energy={} combo={} target_hp={}", p->GetName(), pick.why,
-                         in.hp_pct, in.mana_pct, in.rage, in.energy, in.combo, in.target_hp_pct);
+            TC_LOG_DEBUG("module.lazykey", "[lazykey] {}: nothing ({}) tree={} points={}/{}/{} hp={} mana={} rage={} energy={} combo={} target_hp={}", p->GetName(),
+                         pick.why, in.tree, in.points[0], in.points[1], in.points[2], in.hp_pct, in.mana_pct, in.rage, in.energy, in.combo,
+                         in.target_hp_pct);
             return refused;
         }
 
-        ObjectGuid cast_at;
+        Unit* cast_at = nullptr;
         switch (pick.at)
         {
             case LazyKey::At::Target:
-                cast_at = valid_target ? target->GetGUID() : ObjectGuid::Empty;
+                cast_at = valid_target ? target : nullptr;
                 break;
             case LazyKey::At::Healee:
-                cast_at = healee ? healee->GetGUID() : p->GetGUID();
+                cast_at = healee ? healee : p;
                 break;
             case LazyKey::At::Self:
             {
                 // A spell that needs a unit (a heal, a shield) goes on the player; the rest (stances, auras, area spells) takes none.
                 SpellInfo const* info = sSpellMgr->GetSpellInfo(pick.spell, DIFFICULTY_NONE);
-                cast_at = info && info->NeedsExplicitUnitTarget() ? p->GetGUID() : ObjectGuid::Empty;
+                // A finisher on the player that still names the enemy holding the combo points (Slice and Dice's dummy
+                // effect: refused with the player as its unit, 2026-12-05 desktop test) takes the target.
+                if (info && info->NeedsExplicitUnitTarget())
+                    cast_at = (info->GetExplicitTargetMask() & TARGET_FLAG_UNIT_ENEMY) && valid_target ? target : p;
+                else
+                    cast_at = nullptr;
                 break;
             }
         }
-        Result const r = api.cast_spell(pick.spell, cast_at);
-        TC_LOG_INFO("playerbot.v2", "[lazykey] {}: {} ({}) -> {} role={} tree={} hp={} mana={} rage={} energy={} combo={} target_hp={} healee_hp={}",
-                    p->GetName(), SpellText(api.highest_known_rank(pick.spell)), pick.why, uint32(r), uint32(in.role), in.tree, in.hp_pct,
-                    in.mana_pct, in.rage, in.energy, in.combo, in.target_hp_pct, in.healee_hp_pct);
-        if (r == Result::Ok && LazyKey::OffGlobalCooldown(pick.spell))
+        CastOutcome const r = CastSpell(p, pick.spell, cast_at);
+        TC_LOG_DEBUG("module.lazykey", "[lazykey] {}: {} ({}) -> {} role={} tree={} points={}/{}/{} hp={} mana={} rage={} energy={} combo={} target_hp={} healee_hp={}",
+                     p->GetName(), SpellName(HighestKnownRank(p, pick.spell)), pick.why, uint32(r), uint32(in.role), in.tree,
+                     in.points[0], in.points[1], in.points[2], in.hp_pct,
+                     in.mana_pct, in.rage, in.energy, in.combo, in.target_hp_pct, in.healee_hp_pct);
+        if (r == CastOutcome::Cast && LazyKey::OffGlobalCooldown(pick.spell))
         {
             // No global cooldown spent: the same press goes on to the next spell.
             in.ready.erase(std::remove(in.ready.begin(), in.ready.end(), pick.spell), in.ready.end());
@@ -307,21 +421,19 @@ std::string LazyKeyPress(Player* p, std::string const& roleArg)
         }
         switch (r)
         {
-            case Result::Ok:
-            case Result::NotReady:
-            case Result::Locked:
-            case Result::OutOfRange:
+            case CastOutcome::Cast:
+            case CastOutcome::Wait:
                 return refused;
             default:
                 // Refused (no mana, no proc, wrong stance or weapon...): leave it out for a few seconds and pick the next step.
                 blocked_until[pick.spell] = now + kBlockMs;
-                if (r == Result::NotEnoughResource && cls != CLASS_WARRIOR && cls != CLASS_ROGUE
+                if (r == CastOutcome::NoResource && cls != CLASS_WARRIOR && cls != CLASS_ROGUE
                     && in.form != LazyKey::Form::Bear && in.form != LazyKey::Form::Cat)
-                    refused = "Lazy key: out of mana or reagents for " + std::string(SpellText(api.highest_known_rank(pick.spell))) + ", skipping it.";
+                    refused = "Lazy key: out of mana or reagents for " + std::string(SpellName(HighestKnownRank(p, pick.spell))) + ", skipping it.";
                 break;
         }
     }
     return refused;
 }
 
-} // namespace Playerbot
+} // namespace LazyKeyModule

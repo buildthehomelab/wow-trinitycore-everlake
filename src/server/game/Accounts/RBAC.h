@@ -764,6 +764,7 @@ enum RBACPermissions
     RBAC_PERM_COMMAND_DEATHRECAP                             = 1004, // .deathrecap [name]: text dump of a player's last recorded death
     RBAC_PERM_COMMAND_PROFESSION                             = 1005, // .profession [show <name>]: pick the 2 primary professions the client shows (players too)
     RBAC_PERM_COMMAND_RBANK                                  = 1006, // .rbank: the reagent bank, driven by the Everlake add-on (players too)
+    RBAC_PERM_COMMAND_LAZY                                   = 1007, // .lazy [dps|tank|heal]: one-button rotation, src/modules/LazyKey (players too)
     RBAC_PERM_MAX
 };
 
