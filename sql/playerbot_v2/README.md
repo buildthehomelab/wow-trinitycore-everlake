@@ -52,6 +52,10 @@ Applied in ascending numeric order; each file records itself in
 - `0088_rare_tactics.sql` — (shared DB) rows of kind `rare` in `playerbot_v2_outdoor_elite_tactic`: the open-world rares and rare elites (a bot near one calls it out in General; after 10 minutes left to the players, bots of the right level hunt it, alone for a plain rare or a few together for a rare elite; solo bots under the level step out of a rare elite's way; tameable beasts get the callout only; Bot/World/OutdoorEliteTactics.h)
 - `0089_world_pvp_towers.sql` — (shared DB) rows of kind `tower` in `playerbot_v2_pvp_zone_tactic`: the four Eastern Plaguelands towers (hunter bots on tower duty go to the tower their side needs most, stand on the banner and fight for it until their side holds it; outnumbered defenders call for help in General; Bot/World/PvpZoneTactics.h)
 - `0090_fishing_tactics.sql` — (shared DB) `playerbot_v2_fishing_tactic`: which share of the free bots go fishing in each zone (pools that are up, else plain water by a pool's spawn or a fishing trainer); loaded by `Bot/World/FishingTactics.h`, reloaded by `.playerbot reload`.
+- Karrz1/ForeverCore 0.1.41 bots, renumbered (his number in brackets):
+  - `0091_blackrock_depths_route_through_the_ring_of_law.sql` [0072] — (shared DB) Blackrock Depths route to Pyromancer Loregrain through the Ring of Law and the stands (281 crumbs), not under his balcony
+  - `0092_blackrock_depths_route_into_the_ring_of_law_trigger.sql` [0073] — (shared DB) the same route with a crumb on the Ring of Law's area trigger 1526, so the bots start the event as a player does
+  - `0093_shapers_terrace_route_to_the_green_panel.sql` [0074] — (shared DB) Shaper's Terrace route with the leg from Tor'Rel to the green Archival Panel that calls Vitrix (228 crumbs)
 - `9003_bot_text_pools.sql` — (shared DB) the say / party / guild chat lines that were hard-coded, moved into the text table (Karrz's 0067)
 
 ## Discipline

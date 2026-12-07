@@ -1683,6 +1683,34 @@ void Spell::EffectEnergize()
     {
         if (Unit* comboTarget = m_targets.GetUnitTarget(); comboTarget && comboTarget != unitCaster)
         {
+            // A builder's combo point is an energize on the caster, so it landed even when the strike itself missed, was dodged or
+            // parried (Karrz-playerbots-wow-forever issue #51). On live a special attack that is avoided gives no combo point. Only
+            // the rogue's own cast: a point a talent or proc adds (Ruthlessness, Setup, Initiative, Overpower's window) is triggered.
+            if (!IsTriggered())
+            {
+                auto const avoided = std::ranges::find_if(m_UniqueTargetInfo, [&](TargetInfo const& info)
+                {
+                    return info.TargetGUID == comboTarget->GetGUID();
+                });
+                if (avoided != m_UniqueTargetInfo.end())
+                {
+                    switch (avoided->MissCondition)
+                    {
+                        case SPELL_MISS_MISS:
+                        case SPELL_MISS_RESIST:
+                        case SPELL_MISS_DODGE:
+                        case SPELL_MISS_PARRY:
+                        case SPELL_MISS_DEFLECT:
+                        case SPELL_MISS_EVADE:
+                        case SPELL_MISS_IMMUNE:
+                        case SPELL_MISS_IMMUNE2:
+                            return;
+                        default:
+                            break;
+                    }
+                }
+            }
+
             if (unitCaster->GetClassicComboTarget() != comboTarget->GetGUID())
             {
                 unitCaster->SetPower(POWER_COMBO_POINTS, 0);

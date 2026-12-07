@@ -45,6 +45,8 @@ inline uint32 InstanceGroupCapFor(Player const* owner, std::string* map_name = n
             *map_name = "This instance";
     }
     InstanceMap const* im = map->ToInstanceMap();
+    // Everlake: Karrz 0.1.41 reads InstanceMap::GetPlayerCapacity here (the map's size raised by Instance.MaxPlayers.Dungeon/Raid);
+    // that core option is not in this tree, so the map's own size, as before.
     uint32 cap = im ? im->GetMaxPlayers() : 0;
     // A raid is as big as the map says: the difficulty row can name a smaller flex size than the 40-player classic raid
     // the map is (Molten Core refused a 10-bot add, playtest 2026-10-08), so the larger of the two counts.
