@@ -7,9 +7,12 @@
 
 namespace PetFollowPosition
 {
+// Player pets (hunter pets and warlock demons alike) follow at the owner's left flank, 90 degrees from
+// the facing, as on live. The guardian default PET_FOLLOW_ANGLE (straight behind) left warlock demons
+// trailing directly behind the player and blocking the camera (Karrz1/ForeverCore#539).
 inline float FollowAngle(PetType type, float inheritedAngle)
 {
-    return type == HUNTER_PET ? PET_FOLLOW_ANGLE * 0.5f : inheritedAngle;
+    return (type == HUNTER_PET || type == SUMMON_PET) ? PET_FOLLOW_ANGLE * 0.5f : inheritedAngle;
 }
 
 struct Offset { float Distance; float Angle; };
