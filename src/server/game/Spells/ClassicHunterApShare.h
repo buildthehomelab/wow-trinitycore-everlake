@@ -41,8 +41,9 @@ namespace ClassicHunterApShare
             // Explosive Trap Effect ranks 1-3: the initial hit only
             case 13812: case 14314: case 14315:
                 return periodic ? 0.0f : 0.10f;
-            // Serpent Sting ranks 1-9
+            // Serpent Sting ranks 1-9 and the Forever twins (classic_spell_twin; Karrz's ForeverCore 0.1.41 forever_spell_ap_share)
             case 1978: case 13549: case 13550: case 13551: case 13552: case 13553: case 13554: case 13555: case 25295:
+            case 425728: case 425729: case 425730: case 425732: case 425733: case 425734: case 425735: case 425736: case 425737:
                 return periodic ? 0.05f : 0.0f;
             // Immolation Trap Effect ranks 1-5
             case 13797: case 14298: case 14299: case 14300: case 14301:
