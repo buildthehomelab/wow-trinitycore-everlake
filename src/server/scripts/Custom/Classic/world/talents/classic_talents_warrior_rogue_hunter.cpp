@@ -94,6 +94,7 @@ enum ClassicWarriorRogueHunterTalents
     SPELL_HUNTER_IMPROVED_MEND_PET              = 19572,    // effect 0: cleanse chance per heal (dummy)
     SPELL_HUNTER_IMPROVED_MEND_PET_DISPEL       = 24406,    // dispel 1 Curse, Disease, Magic or Poison on the pet
     SPELL_HUNTER_SUMMON_HAWK_ASSAULT            = 1293248,  // summons Hawk 264850 (SummonProperties 6837) for 18 s at the dive's target
+    SPELL_HUNTER_SUMMON_HAWK_ASSAULT_2          = 1312637,  // the same hawk in the second slot (SummonProperties 6838, totem slot 3)
     // Karrz 0.1.39
     SPELL_WARRIOR_BERSERKER_RAGE                = 18499,
     SPELL_WARRIOR_IMPROVED_BERSERKER_RAGE_RAGE  = 23690,    // energize rage (base points: rage x10)
@@ -2014,11 +2015,24 @@ class classic_spell_hun_summon_hawk : public SpellScript
 // 1312639 - Summon Hawk, the missile every Summon Hawk rank fires (effect 1, TRIGGER_MISSILE): "dealing ... damage and continuing its
 // assault for $1293248d". Its only effect is a dummy the client leaves to the server, so the dive hit once and no hawk ever appeared.
 // The dummy calls the hawk: 1293248 summons Hawk 264850 beside the struck enemy for 18 s. From Karrz1/ForeverCore 0.1.40.
+// "Only $s3 hawks can be active at once" (2): the hawk has two summon spells, 1293248 (SummonProperties 6837, totem slot 2) and 1312637
+// (6838, slot 3). Always casting 1293248 put every hawk in slot 2, so a second dive dismissed the first hawk (RU Discord 11-30: "using
+// it again removes the first hawk though 2 should be up"). The dive takes a free slot; with both taken it replaces the hawk with the
+// least time left. From Karrz's ForeverCore 0.1.41.
 class classic_spell_hun_summon_hawk_missile : public SpellScript
 {
     bool Validate(SpellInfo const* /*spellInfo*/) override
     {
-        return ValidateSpellInfo({ SPELL_HUNTER_SUMMON_HAWK_ASSAULT });
+        return ValidateSpellInfo({ SPELL_HUNTER_SUMMON_HAWK_ASSAULT, SPELL_HUNTER_SUMMON_HAWK_ASSAULT_2 });
+    }
+
+    static TempSummon* HawkIn(Unit* hunter, SummonSlot slot)
+    {
+        ObjectGuid const guid = hunter->m_SummonSlot[slot];
+        if (guid.IsEmpty())
+            return nullptr;
+        Creature* hawk = ObjectAccessor::GetCreature(*hunter, guid);
+        return hawk && hawk->IsAlive() ? hawk->ToTempSummon() : nullptr;
     }
 
     void HandleDummy(SpellEffIndex /*effIndex*/)
@@ -2028,7 +2042,13 @@ class classic_spell_hun_summon_hawk_missile : public SpellScript
         if (!hunter || !target || !target->IsAlive())
             return;
 
-        hunter->CastSpell(target, SPELL_HUNTER_SUMMON_HAWK_ASSAULT, CastSpellExtraArgs(TRIGGERED_FULL_MASK).SetTriggeringSpell(GetSpell()));
+        TempSummon const* first = HawkIn(hunter, SUMMON_SLOT_TOTEM_2);
+        TempSummon const* second = HawkIn(hunter, SUMMON_SLOT_TOTEM_3);
+        uint32 spellId = SPELL_HUNTER_SUMMON_HAWK_ASSAULT;
+        if (first && (!second || second->GetTimer() < first->GetTimer()))
+            spellId = SPELL_HUNTER_SUMMON_HAWK_ASSAULT_2;
+
+        hunter->CastSpell(target, spellId, CastSpellExtraArgs(TRIGGERED_FULL_MASK).SetTriggeringSpell(GetSpell()));
     }
 
     void Register() override
@@ -2037,7 +2057,7 @@ class classic_spell_hun_summon_hawk_missile : public SpellScript
     }
 };
 
-// 1293248 - Summon Hawk (the 18 s hawk): a guardian only joins a fight its owner is in, and a hunter shooting from range is often not yet
+// 1293248 / 1312637 - Summon Hawk (the 18 s hawk, slot 2 / slot 3): a guardian only joins a fight its owner is in, and a hunter shooting from range is often not yet
 // in combat with the dive's target, so the fresh hawk is sent at the enemy the dive struck (the cast's explicit target). The hawk's own AI
 // (classic_npc_hun_summoned_hawk) keeps it there.
 class classic_spell_hun_summon_hawk_assault : public SpellScript
