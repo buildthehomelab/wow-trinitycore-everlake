@@ -3450,9 +3450,11 @@ void SpellMgr::LoadSpellInfoCustomAttributes()
                 spellInfoMutable->AttributesCu |= SPELL_ATTR0_CU_REQ_CASTER_BEHIND_TARGET;
             break;
         case SPELLFAMILY_ROGUE:
-            // Classic 1.60: Backstab (0x4), Garrote (0x100) and Ambush (0x200), every rank and the Forever twins: "Must be behind the target"
-            // / "Must be stealthed and behind the target" (client tooltips), not flagged in the client data either.
-            if (spellInfoMutable->SpellFamilyFlags[0] & 0x304)
+            // Classic 1.60: Backstab (0x4) and Ambush (0x200), every rank and the Forever twins: "Must be behind the target"
+            // / "Must be stealthed and behind the target" (client tooltips), not flagged in the client data either. Garrote (0x100) is
+            // behind-only too, but Dirty Deeds 14082 lifts that, so spell_rog_classic_garrote_positional checks it (with this flag on
+            // Garrote the talent never helped: Discord, oniduka, 11-30).
+            if (spellInfoMutable->SpellFamilyFlags[0] & 0x204)
                 spellInfoMutable->AttributesCu |= SPELL_ATTR0_CU_REQ_CASTER_BEHIND_TARGET;
             break;
         case SPELLFAMILY_GENERIC:
