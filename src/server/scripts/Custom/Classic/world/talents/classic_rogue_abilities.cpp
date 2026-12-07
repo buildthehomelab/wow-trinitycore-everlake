@@ -121,6 +121,9 @@ class classic_spell_rog_preparation : public SpellScript
 // 14179 - Relentless Strikes: "Your finishing moves have a $m1% chance per Combo Point to restore $14181s1 Energy." Forever makes it a
 // five-rank talent: effect 0 carries the chance per combo point from the talent's points (trait definition 145964: 4/8/12/16/20 by rank),
 // and 14181 holds the 25 energy. The vanilla 20% per point is kept only when the effect has no amount (the talent learned outside the tree).
+// One roll per finisher: every finisher also has a dummy effect on the rogue (effect 1, target caster), and the hit phase raises a melee
+// ability proc for each unit the spell hits, so the rogue's own hit rolled a second time (+25 +25 on a 5-point finisher, 1-point
+// finishers about 36% instead of 20%). Only the hit on the finisher's target counts, as for Ruthlessness below.
 class classic_spell_rog_relentless_strikes : public AuraScript
 {
     static constexpr uint32 SPELL_ROGUE_RELENTLESS_STRIKES_EFFECT = 14181;
@@ -134,7 +137,7 @@ class classic_spell_rog_relentless_strikes : public AuraScript
     bool CheckProc(ProcEventInfo& eventInfo)
     {
         Spell const* procSpell = eventInfo.GetProcSpell();
-        if (!procSpell)
+        if (!procSpell || eventInfo.GetActionTarget() == GetTarget())
             return false;
 
         int32 points = procSpell->GetPowerTypeCostAmount(POWER_COMBO_POINTS).value_or(0);

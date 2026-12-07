@@ -265,6 +265,54 @@ struct classic_npc_forever_twilight_ritual_circle : public ScriptedAI
 };
 
 /*######
+## 95642 Abominable Magics: Crystal Catalyst 269990, Channeling 1287557
+######*/
+
+// From Karrz's live capture of 2 December 2026 (sniff-1202-2008-event-quests-scripting.txt): a Circle hit gives the caster
+// 3 credits (caster only); a Twilight Ritualist or Empowered Brute hit gives 1, shared with the caster's group like a kill,
+// once per creature (Tapped 1287573 marks it; SmartAI casts it in SpellHit, which runs after this effect). The quest carries
+// live's QUEST_FLAGS_EX_NO_CREDIT_FOR_PROXY, so the credit names the creature that was hit: a credit without a victim (SmartAI
+// CALL_KILLEDMONSTER, or the cultists' own KillCredit1 on a plain kill) does not count, as on live.
+enum AbominableMagics
+{
+    NPC_TWILIGHT_RITUAL_CIRCLE  = 262006,
+    NPC_TWILIGHT_RITUALIST      = 262169,
+    NPC_EMPOWERED_BRUTE         = 261711,
+    SPELL_CATALYST_TAPPED       = 1287573
+};
+
+class classic_spell_forever_crystal_catalyst : public SpellScript
+{
+    void HandleHit(SpellEffIndex /*effIndex*/)
+    {
+        Player* player = GetCaster()->ToPlayer();
+        Creature* target = GetHitCreature();
+        if (!player || !target)
+            return;
+
+        switch (target->GetEntry())
+        {
+            case NPC_TWILIGHT_RITUAL_CIRCLE:
+                for (uint8 i = 0; i < 3; ++i)
+                    player->KilledMonsterCredit(NPC_TWILIGHT_RITUAL_CIRCLE, target->GetGUID());
+                break;
+            case NPC_TWILIGHT_RITUALIST:
+            case NPC_EMPOWERED_BRUTE:
+                if (!target->HasAura(SPELL_CATALYST_TAPPED))
+                    player->RewardPlayerAndGroupAtEvent(NPC_TWILIGHT_RITUAL_CIRCLE, target);
+                break;
+            default:
+                break;
+        }
+    }
+
+    void Register() override
+    {
+        OnEffectHitTarget += SpellEffectFn(classic_spell_forever_crystal_catalyst::HandleHit, EFFECT_0, SPELL_EFFECT_DUMMY);
+    }
+};
+
+/*######
 ## 95925 Mapping the Way Forward: Explorers' League Drawing Kit 1289422
 ######*/
 
@@ -483,6 +531,7 @@ void AddSC_classic_forever_quest_mechanics()
     new classic_event_forever_battle_memories();
     RegisterSpellScript(classic_spell_forever_toss_enchanted_seeds);
     RegisterCreatureAI(classic_npc_forever_twilight_ritual_circle);
+    RegisterSpellScript(classic_spell_forever_crystal_catalyst);
     RegisterSpellScript(classic_spell_forever_drawing_kit);
     RegisterSpellScript(classic_spell_forever_memory_of_the_mist);
     RegisterSpellScript(classic_spell_forever_explosive_runeshard);
