@@ -44,6 +44,7 @@
 #include "ScriptMgr.h"
 #include "Creature.h"
 #include "InstanceScript.h"
+#include "Log.h"
 #include "Map.h"
 #include "MotionMaster.h"
 #include "ObjectAccessor.h"
@@ -51,6 +52,7 @@
 #include "ScriptedCreature.h"
 #include "ScriptedGossip.h"
 #include "SpellInfo.h"
+#include "StringFormat.h"
 #include "TemporarySummon.h"
 #include "classic_dungeon_encounter_tracker.h"
 #include <algorithm>
@@ -719,6 +721,7 @@ struct classic_npc_bmh_clawbert : public ScriptedAI
     {
         BmhCallNear(me, NPC_BMH_BEHEMOTH, 40.0f, who);
         Talk(TALK_CLAWBERT_PULL);
+        TC_LOG_INFO("scripts", "Blackmaw Hold {}: Clawbert engaged by {}", me->GetMap()->GetInstanceId(), who ? who->GetName() : "nobody");
         _events.ScheduleEvent(EV_BOLT, 6s);              // live: 6.2, 16.6, 30.0, 40.8 s
         _events.ScheduleEvent(EV_RESTORE, 13s);          // live: 13.4 and 24.3 s
     }
@@ -733,9 +736,19 @@ struct classic_npc_bmh_clawbert : public ScriptedAI
             return;
         _spent = true;
         _events.Reset();
+        TC_LOG_INFO("scripts", "Blackmaw Hold {}: Clawbert is spent (1 health), calling the Behemoth", me->GetMap()->GetInstanceId());
         me->InterruptNonMeleeSpells(false);
         if (Creature* behemoth = me->FindNearestCreature(NPC_BMH_BEHEMOTH, 60.0f); behemoth && behemoth->IsAlive() && behemoth->IsAIEnabled())
             behemoth->AI()->DoAction(ACTION_BMH_CLAWBERT_SPENT);
+        else
+            TC_LOG_INFO("scripts", "Blackmaw Hold {}: Clawbert is spent but no living Behemoth within 60 y", me->GetMap()->GetInstanceId());
+    }
+
+    // he should never die (the Behemoth eats him); a death here came by a path that is not damage
+    void JustDied(Unit* killer) override
+    {
+        TC_LOG_INFO("scripts", "Blackmaw Hold {}: Clawbert died (killer {}), spent={}", me->GetMap()->GetInstanceId(),
+            killer ? killer->GetName() : "none", _spent);
     }
 
     void UpdateAI(uint32 diff) override
@@ -804,6 +817,13 @@ struct classic_boss_bmh_behemoth : public ScriptedAI
         _events.ScheduleEvent(EV_ROAR, 11s);             // live: 11.0, 27.9, 44.9 s
         _events.ScheduleEvent(EV_WHIRL, 20s);            // live: 20.3, 48.1, 78.4 s
         _events.ScheduleEvent(EV_MAUL, 14s);             // live: 14.6, 30.0, 40.8, 61.8, 76.0, 91.7 s
+    }
+
+    void JustDied(Unit* /*killer*/) override
+    {
+        Creature* clawbert = me->FindNearestCreature(NPC_BMH_CLAWBERT, 60.0f, false);
+        TC_LOG_INFO("scripts", "Blackmaw Hold {}: the Behemoth died, ate={}, Clawbert {}", me->GetMap()->GetInstanceId(), _ate,
+            !clawbert ? "not near" : clawbert->IsAlive() ? Trinity::StringFormat("alive at {:.0f}% health, in combat={}", clawbert->GetHealthPct(), clawbert->IsInCombat()) : std::string("dead"));
     }
 
     void DoAction(int32 action) override

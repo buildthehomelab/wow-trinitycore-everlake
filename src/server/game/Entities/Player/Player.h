@@ -2377,8 +2377,6 @@ class TC_GAME_API Player final : public Unit, public GridObject<Player>
         void UpdatePowerRegen(Powers power);
         float GetPowerRegen(Powers power) const;
 
-        void SetPetSpellPower(uint32 spellPower) { SetUpdateFieldValue(m_values.ModifyValue(&Player::m_activePlayerData).ModifyValue(&UF::ActivePlayerData::PetSpellPower), spellPower); }
-
         ObjectGuid const& GetLootGUID() const { return m_playerData->LootTargetGUID; }
         void SetLootGUID(ObjectGuid const& guid) { SetUpdateFieldValue(m_values.ModifyValue(&Player::m_playerData).ModifyValue(&UF::PlayerData::LootTargetGUID), guid); }
         Loot* GetLootByWorldObjectGUID(ObjectGuid const& lootWorldObjectGuid) const;
@@ -3585,6 +3583,7 @@ class TC_GAME_API Player final : public Unit, public GridObject<Player>
         std::array<MirrorTimer, MIRROR_TIMER_MAX> m_mirrorTimers;
         int32 m_environmentalDamageTimer;
         uint8 m_MirrorTimerFlags;
+        bool m_wasSwimmingOrSubmerged;
 
         // Current teleport data
         TeleportLocation m_teleport_dest;

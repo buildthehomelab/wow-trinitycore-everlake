@@ -3721,7 +3721,10 @@ void AddSC_classic_spell_scripts()
     RegisterSpellScript(classic_spell_profession_certification);
     RegisterSpellScript(classic_spell_executors_motivator);
     RegisterSpellScriptWithArgs(classic_spell_skyborne_racial_focus, "classic_spell_skyborne_read_ley_line", 2246, 1259691, 1271952, 100, true);
-    RegisterSpellScriptWithArgs(classic_spell_skyborne_racial_focus, "classic_spell_skyborne_skysight", 2271, 1270893, 0, 30, false);
+    // Skysight also gives Elemental Convergence 1271953 itself next to the convergence: the trap 616510 (2026_10_02_03) picks one player
+    // every 5 s, so with two players at the spot only the first ever got it and The Gift of Skysight 92598 never counted for the other
+    // (Discord co-op post, 11-23). Read Ley Line already does the same with Leyline Convergence.
+    RegisterSpellScriptWithArgs(classic_spell_skyborne_racial_focus, "classic_spell_skyborne_skysight", 2271, 1270893, 1271953, 30, false);
     RegisterSpellScript(classic_spell_innervate_replaces_energized);
     RegisterSpellScript(classic_spell_warl_immolate);
     RegisterSpellScript(classic_spell_hun_taming_rod);

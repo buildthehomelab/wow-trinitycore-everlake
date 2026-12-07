@@ -444,6 +444,12 @@ public:
 
     static void HandleLearnSkillRecipesHelper(Player* player, uint32 skillId)
     {
+        // Recipes are indexed by the skill line they raise (SkillupSkillLineID): a profession's recipes sit under its
+        // child lines (Tailoring 197 -> 2948), so the parent line alone holds almost none of them.
+        if (std::vector<SkillLineEntry const*> const* childSkillLines = sDB2Manager.GetSkillLinesForParentSkill(skillId))
+            for (SkillLineEntry const* childSkillLine : *childSkillLines)
+                HandleLearnSkillRecipesHelper(player, childSkillLine->ID);
+
         uint32 classmask = player->GetClassMask();
 
         std::vector<SkillLineAbilityEntry const*> const* skillLineAbilities = sDB2Manager.GetSkillLineAbilitiesBySkill(skillId);

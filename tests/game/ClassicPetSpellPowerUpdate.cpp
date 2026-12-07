@@ -15,9 +15,9 @@
  * with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-// advocaite/TrinityCore#266: the Classic 1.60 client has no PetSpellPower in ActivePlayerData. Its changes-mask bit is left out of
-// the Classic header (ClassicActivePlayerDataBit), so its value must not be written either: 4 bytes the client does not expect
-// shift every later field (client crash when a summon consumed a soul shard).
+// advocaite/TrinityCore#266: the Classic 1.60 client has no PetSpellPower in ActivePlayerData. Writing a value the client does not
+// expect shifts every later field (client crash when a summon consumed a soul shard). Since Karrz 0.1.41 the retail bit 116 holds
+// UiRangedHitModifier, the Classic client's bit 120 (the float before HomeRealmTimeOffset): a change to it writes exactly that one float.
 
 #include "tc_catch2.h"
 #include "ByteBuffer.h"
@@ -28,10 +28,10 @@
 
 namespace
 {
-    // UpdateFields.h: TransmogCostMinScalingLevel is UpdateField<uint8, 102, 115>, PetSpellPower is UpdateField<int32, 102, 116>
+    // UpdateFields.h: TransmogCostMinScalingLevel is UpdateField<uint8, 102, 115>, UiRangedHitModifier is UpdateField<float, 102, 116>
     constexpr uint32 GroupBit = 102;
     constexpr uint32 TransmogCostMinScalingLevelBit = 115;
-    constexpr uint32 PetSpellPowerBit = 116;
+    constexpr uint32 RangedHitBit = 116;
 
     std::vector<uint8> WriteActivePlayerUpdate(UF::ActivePlayerData const& fields, std::initializer_list<uint32> bits)
     {
@@ -45,20 +45,14 @@ namespace
     }
 }
 
-TEST_CASE("A changed PetSpellPower adds nothing to a Classic ActivePlayerData update", "[ClassicPetSpellPowerUpdate]")
+TEST_CASE("A changed ranged hit (retail bit 116) writes one float in a Classic ActivePlayerData update", "[ClassicPetSpellPowerUpdate]")
 {
     std::unique_ptr<UF::ActivePlayerData> fields = std::make_unique<UF::ActivePlayerData>();
 
-    SECTION("alone, the update is the same as an empty one")
+    SECTION("next to a field of the same block, exactly 4 bytes more are written")
     {
-        CHECK(WriteActivePlayerUpdate(*fields, { GroupBit, PetSpellPowerBit }) == WriteActivePlayerUpdate(*fields, { }));
-    }
-
-    SECTION("next to a field of the same group, only that field is written")
-    {
-        std::vector<uint8> const withPetSpellPower = WriteActivePlayerUpdate(*fields, { GroupBit, TransmogCostMinScalingLevelBit, PetSpellPowerBit });
+        std::vector<uint8> const withRangedHit = WriteActivePlayerUpdate(*fields, { GroupBit, TransmogCostMinScalingLevelBit, RangedHitBit });
         std::vector<uint8> const without = WriteActivePlayerUpdate(*fields, { GroupBit, TransmogCostMinScalingLevelBit });
-        CHECK(withPetSpellPower.size() == without.size());
-        CHECK(withPetSpellPower == without);
+        CHECK(withRangedHit.size() == without.size() + sizeof(float));
     }
 }

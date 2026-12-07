@@ -26,6 +26,7 @@
 #include "DB2Stores.h"
 #include "Formulas.h"
 #include "GridNotifiersImpl.h"
+#include "Group.h"
 #include "Item.h"
 #include "ObjectAccessor.h"
 #include "ObjectMgr.h"
@@ -35,6 +36,7 @@
 #include "Random.h"
 #include "Spell.h"
 #include "StringFormat.h"
+#include "TemporarySummon.h"
 #include "World.h"
 #include "SpellAuraEffects.h"
 #include "SpellAuras.h"
@@ -1986,6 +1988,27 @@ class classic_spell_hun_mend_pet : public AuraScript
     }
 };
 
+// Hawk 264850 (Summon Hawk). Sends every hawk of this hunter that has no living enemy at the target. A hawk on a living enemy keeps
+// it: live (row 497, Karrz's capture 11-30, Arathi) a hawk stayed on its mob while its hunter called the next hawk on another one.
+// "In combat" is not the test: the hawk of a hunter who is already shooting starts in combat with no enemy of its own (row 468).
+static constexpr uint32 NPC_HUNTER_SUMMONED_HAWK = 264850;
+
+static void SendIdleHawksAt(Unit* hunter, Unit* target)
+{
+    std::list<Creature*> hawks;
+    hunter->GetCreatureListWithEntryInGrid(hawks, NPC_HUNTER_SUMMONED_HAWK, 60.0f);
+    for (Creature* hawk : hawks)
+    {
+        TempSummon* summon = hawk->ToTempSummon();
+        if (!summon || summon->GetSummonerGUID() != hunter->GetGUID() || !hawk->IsAIEnabled())
+            continue;
+        if (Unit* victim = hawk->GetVictim(); victim && victim->IsAlive())
+            continue;
+
+        hawk->AI()->AttackStart(target);
+    }
+}
+
 // 1293525, 1293526, 1293527, talent 1293241 - Summon Hawk (70532): "Command a hawk to dive-bomb your targeted enemy, dealing
 // ${$s1+($rap*($s4/100))} Physical damage". Effect 0 is the flat damage and effect 3 the percent of ranged attack power as a dummy that
 // nothing read, so the dive did only the flat damage.
@@ -2006,9 +2029,19 @@ class classic_spell_hun_summon_hawk : public SpellScript
         flatMod += int32(hunter->GetTotalAttackPowerValue(RANGED_ATTACK) * percent / 100.0f);
     }
 
+    // Live: an idle hawk joins the hunter's new target the moment the Call goes off, a second before the new hawk lands.
+    void HandleCast()
+    {
+        Unit* hunter = GetCaster();
+        Unit* target = GetExplTargetUnit();
+        if (hunter && target && target->IsAlive())
+            SendIdleHawksAt(hunter, target);
+    }
+
     void Register() override
     {
         CalcDamage += SpellCalcDamageFn(classic_spell_hun_summon_hawk::CalculateDamage);
+        AfterCast += SpellCastFn(classic_spell_hun_summon_hawk::HandleCast);
     }
 };
 
@@ -2069,20 +2102,8 @@ class classic_spell_hun_summon_hawk_assault : public SpellScript
         if (!hunter || !target || !target->IsAlive())
             return;
 
-        SpellEffectInfo const& summonEffect = GetSpellInfo()->GetEffect(EFFECT_0);
-        if (!summonEffect.IsEffect(SPELL_EFFECT_SUMMON) || summonEffect.MiscValue <= 0)
-            return;
-
-        std::list<Creature*> hawks;
-        hunter->GetCreatureListWithEntryInGrid(hawks, uint32(summonEffect.MiscValue), 60.0f);
-        for (Creature* hawk : hawks)
-        {
-            TempSummon* summon = hawk->ToTempSummon();
-            if (!summon || summon->GetSummonerGUID() != hunter->GetGUID() || hawk->IsInCombat() || !hawk->IsAIEnabled())
-                continue;
-
-            hawk->AI()->AttackStart(target);
-        }
+        // the new hawk lands already attacking the struck enemy (live: target and ATTACK_START in the summon packet)
+        SendIdleHawksAt(hunter, target);
     }
 
     void Register() override
@@ -2128,16 +2149,15 @@ struct classic_npc_hun_summoned_hawk : public ScriptedAI
     {
         Unit* victim = me->GetVictim();
         Unit* next = nullptr;
-        if (Unit* summonTarget = _summonTarget.IsEmpty() ? nullptr : ObjectAccessor::GetUnit(*me, _summonTarget); IsGoodTarget(summonTarget))
+        if (Unit* summonTarget = _summonTarget.IsEmpty() ? nullptr : ObjectAccessor::GetUnit(*me, _summonTarget); Fightable(summonTarget))
             next = summonTarget;
         else
         {
             _summonTarget.Clear();
-            if (IsGoodTarget(victim))
+            if (Fightable(victim))
                 next = victim;
-            else if (Player* hunter = GetHunter(); hunter && hunter->IsInCombat())
-                if (Unit* hunterTarget = hunter->GetSelectedUnit(); IsGoodTarget(hunterTarget))
-                    next = hunterTarget;
+            else if (Player* hunter = GetHunter())
+                next = OwnerTarget(hunter);
         }
 
         if (next)
@@ -2162,6 +2182,51 @@ private:
     bool IsGoodTarget(Unit* target) const
     {
         return target && target != me && target->IsAlive() && target->IsInMap(me) && me->IsValidAttackTarget(target);
+    }
+
+    // In reach: a hawk does not chase a mob across the zone (Karrz's ForeverCore 0.1.41, 60 yards)
+    bool Fightable(Unit* target) const
+    {
+        return IsGoodTarget(target) && me->IsWithinDistInMap(target, 60.0f);
+    }
+
+    // The hunter's enemy: the melee victim, else the target of the shot it repeats (Auto Shot sets no victim on the hunter), else the
+    // nearest enemy the hunter or a member of its group is in combat with. Live (row 497, 30 Nov and 1 Dec captures): a hawk whose enemy
+    // died went to another mob already fighting the group (0.0-1.5 s), never to an uninvolved one and never off a living enemy.
+    Unit* OwnerTarget(Unit* owner) const
+    {
+        if (Unit* ownerVictim = owner->GetVictim(); ownerVictim && Fightable(ownerVictim))
+            return ownerVictim;
+        if (Spell const* shot = owner->GetCurrentSpell(CURRENT_AUTOREPEAT_SPELL))
+            if (Unit* shotTarget = shot->m_targets.GetUnitTarget(); shotTarget && Fightable(shotTarget))
+                return shotTarget;
+
+        Unit* nearest = NearestCombatEnemy(owner, nullptr, 0.0f);
+        if (nearest)
+            return nearest;
+        if (Player* player = owner->ToPlayer())
+            if (Group* group = player->GetGroup())
+                for (GroupReference const& itr : group->GetMembers())
+                    if (Player* member = itr.GetSource(); member && member != player && member->IsInMap(me))
+                        nearest = NearestCombatEnemy(member, nearest, nearest ? me->GetDistance(nearest) : 0.0f);
+        return nearest;
+    }
+
+    Unit* NearestCombatEnemy(Unit* who, Unit* nearest, float nearestDist) const
+    {
+        for (auto const& [guid, ref] : who->GetCombatManager().GetPvECombatRefs())
+        {
+            Unit* enemy = ref->GetOther(who);
+            if (!enemy || !Fightable(enemy))
+                continue;
+            float const dist = me->GetDistance(enemy);
+            if (!nearest || dist < nearestDist)
+            {
+                nearest = enemy;
+                nearestDist = dist;
+            }
+        }
+        return nearest;
     }
 
     ObjectGuid _summonTarget;
@@ -2229,12 +2294,46 @@ public:
                 return float(talent->GetAmount());
         }
 
+        // WoW Forever's Summon Hawk takes the hunter's damage done, Focused Fire included while the tamed pet is out (wowsims/forever, MIT,
+        // docs/evidence EV-0073)
+        if (Player const* hunter = GetSummonHawkHunter(attacker))
+        {
+            AuraEffect const* talent = hunter->GetAuraEffect(SPELL_HUNTER_FOCUSED_FIRE, EFFECT_0);
+            Pet* pet = hunter->GetPet();
+            return talent && pet && pet->IsAlive() ? float(talent->GetAmount()) : 0.0f;
+        }
+
+        return 0.0f;
+    }
+
+    static Player const* GetSummonHawkHunter(Unit const* attacker)
+    {
+        if (attacker->GetTypeId() != TYPEID_UNIT || attacker->GetEntry() != PET_HUNTER_HAWK || !attacker->IsGuardian())
+            return nullptr;
+
+        Unit const* owner = attacker->GetOwner();
+        return owner ? owner->ToPlayer() : nullptr;
+    }
+
+    // 19616 - Unleashed Fury: "Increases the damage done by your pets and hawks by $s1%." The tamed pet takes it through the spell modifier
+    // on its Tamed Pet Passive (8875); the hawk has no such passive, so it reads the hunter's talent here (EV-0073).
+    static float GetHawkUnleashedFuryPct(Unit const* attacker)
+    {
+        if (!attacker)
+            return 0.0f;
+
+        if (Player const* hunter = GetSummonHawkHunter(attacker))
+            if (AuraEffect const* talent = hunter->GetAuraEffect(SPELL_HUNTER_HAWK_UNLEASHED_FURY, EFFECT_0))
+                return float(talent->GetAmount());
+
         return 0.0f;
     }
 
     void ModifyMeleeDamage(Unit* /*target*/, Unit* attacker, uint32& damage) override
     {
         if (float pct = GetFocusedFirePct(attacker); pct > 0.0f)
+            AddPct(damage, pct);
+        if (float pct = GetHawkUnleashedFuryPct(attacker); pct > 0.0f)
             AddPct(damage, pct);
     }
 

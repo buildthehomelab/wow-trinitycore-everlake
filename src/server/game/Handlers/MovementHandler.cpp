@@ -589,6 +589,10 @@ void WorldSession::HandleMovementOpcode(OpcodeClient opcode, MovementInfo& movem
     if (opcode == CMSG_MOVE_FALL_LAND && plrMover && !plrMover->IsInFlight())
         plrMover->HandleFall();
 
+    // Starting or stopping to swim without moving does not relocate: refresh the liquid state so the swim auras and the mount follow
+    if (opcode == CMSG_MOVE_START_SWIM || opcode == CMSG_MOVE_STOP_SWIM)
+        mover->UpdatePositionData();
+
     // interrupt parachutes upon falling or landing in water
     if (opcode == CMSG_MOVE_FALL_LAND || opcode == CMSG_MOVE_START_SWIM)
         mover->RemoveAurasWithInterruptFlags(SpellAuraInterruptFlags::LandingOrFlight); // Parachutes

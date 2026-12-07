@@ -159,6 +159,7 @@ bool Player::UpdateStats(Stats stat)
     UpdateArmor();
     UpdateSpellDamageAndHealingBonus();
     UpdatePowerRegen(POWER_MANA);
+
     return true;
 }
 
@@ -979,8 +980,9 @@ void Player::UpdateArmorPenetration(int32 amount)
 // Classic 1.60 (vanilla): players have no innate hit bonus (retail gives 7.5% melee / ranged and 15% spell hit), hit comes from
 // +hit auras and gear only
 // Classic 1.60: the +hit auras (SPELL_AURA_MOD_HIT_CHANCE: Precision, Surefooted, gear) count in Unit::MeleeSpellMissChance, not here.
-// The character sheet reads UiHitModifier (GetHitModifier) and UiSpellHitModifier, which nothing set: it showed no hit with Precision
-// and +hit gear (player report). They get the totals the combat rolls use.
+// The character sheet reads UiHitModifier (GetHitModifier), UiRangedHitModifier (GetRangedHitModifier) and UiSpellHitModifier, which
+// nothing set: it showed no hit with Precision, Surefooted and +hit gear (player reports). They get the totals the combat rolls use
+// (Unit::MeleeSpellMissChance: the rating of the attack type plus every SPELL_AURA_MOD_HIT_CHANCE).
 void Player::UpdateMeleeHitChances()
 {
     m_modMeleeHitChance = GetRatingBonusValue(CR_HIT_MELEE);
@@ -991,6 +993,8 @@ void Player::UpdateMeleeHitChances()
 void Player::UpdateRangedHitChances()
 {
     m_modRangedHitChance = GetRatingBonusValue(CR_HIT_RANGED);
+    SetUpdateFieldValue(m_values.ModifyValue(&Player::m_activePlayerData).ModifyValue(&UF::ActivePlayerData::UiRangedHitModifier),
+        m_modRangedHitChance + GetTotalAuraModifier(SPELL_AURA_MOD_HIT_CHANCE));
 }
 
 void Player::UpdateSpellHitChances()
@@ -1557,7 +1561,11 @@ void Guardian::UpdateArmor()
     float bonus_armor = 0.0f;
     UnitMods unitMod = UNIT_MOD_ARMOR;
 
-    // Classic 1.60 (vanilla): pets do not inherit their owner's armor
+    // Classic 1.60 (vanilla): pets do not inherit their owner's armor. WoW Forever's Summon Hawk takes 30% of its hunter's (wowsims/forever,
+    // MIT, docs/evidence EV-0074).
+    if (IsHunterHawk())
+        if (Unit const* owner = GetOwner())
+            bonus_armor = owner->GetArmor() * 0.3f;
 
     value  = GetFlatModifierValue(unitMod, BASE_VALUE);
     baseValue = value;
@@ -1631,6 +1639,8 @@ void Guardian::UpdateAttackPowerAndDamage(bool ranged)
     // (HunterPetForever::OwnAttackPower, EV-0070); the hunter's 10% comes on top (415429, classic_hunter_pet_scaling.cpp)
     else if (IsHunterPet())
         val = HunterPetForever::OwnAttackPower(sDB2Manager.EvaluateExpectedStat(ExpectedStatType::CreatureAutoAttackDps, GetLevel(), -2, 0, CLASS_NONE, 0));
+    else if (IsHunterHawk())                                       // Classic 1.60: the hawk has no attack power of its own
+        val = 0.0f;
     else
         val = 2 * GetStat(STAT_STRENGTH) - 20.0f;
 
@@ -1639,6 +1649,15 @@ void Guardian::UpdateAttackPowerAndDamage(bool ranged)
     {
         if (IsHunterPet())                      // Classic 1.60 (vanilla): hunter pets get nothing from their owner's attack power
         {
+        }
+        // Classic 1.60 (WoW Forever) Summon Hawk: 80% of the hunter's attack power as the combat log shows it, the ranged attack power plus
+        // 14 a point of the main hand's damage per second (7 with no main hand) (wowsims/forever, MIT, docs/evidence EV-0073)
+        else if (IsHunterHawk())
+        {
+            float weaponPart = 7.0f;
+            if (Item const* mainHand = owner->GetWeaponForAttack(BASE_ATTACK, true))
+                weaponPart = 14.0f * mainHand->GetTemplate()->GetDPS(mainHand->GetItemLevel(owner));
+            bonusAP = (owner->GetTotalAttackPowerValue(RANGED_ATTACK) + weaponPart) * 0.8f;
         }
         else if (IsPetGhoul()) //ghouls benefit from deathknight's attack power (may be summon pet or not)
         {
@@ -1708,8 +1727,13 @@ void Guardian::UpdateDamagePhysical(WeaponAttackType attType)
 
     float att_speed = float(GetBaseAttackTime(BASE_ATTACK))/1000.0f;
 
-    // Classic 1.60: vanilla 14 attack power per 1 damage per second
-    float base_value  = GetFlatModifierValue(unitMod, BASE_VALUE) + GetTotalAttackPowerValue(attType, false) / 14.0f * att_speed + bonusDamage;
+    // Classic 1.60: vanilla 14 attack power per 1 damage per second. WoW Forever's Summon Hawk takes 112 attack power a point of damage per
+    // second over a fixed 2.5 sec, whatever its haste: 60 until Blizzard's hotfix of 4 December 2026 cut it on the server (wowsims/forever,
+    // MIT, docs/evidence EV-0073, 1,421 hits after the hotfix), read with Unleashed Fury 5/5 and Focused Fire 2/2 in the hit (taken out here).
+    float const apPerDps = IsHunterHawk() ? 112.0f * HUNTER_HAWK_LOG_TALENT_MULTIPLIER : 14.0f;
+    if (IsHunterHawk())
+        att_speed = 2.5f;
+    float base_value  = GetFlatModifierValue(unitMod, BASE_VALUE) + GetTotalAttackPowerValue(attType, false) / apPerDps * att_speed + bonusDamage;
     float base_pct    = GetPctModifierValue(unitMod, BASE_PCT);
     float total_value = GetFlatModifierValue(unitMod, TOTAL_VALUE);
     float total_pct   = GetPctModifierValue(unitMod, TOTAL_PCT);
@@ -1742,7 +1766,6 @@ void Guardian::UpdateDamagePhysical(WeaponAttackType attType)
 
 void Guardian::SetBonusDamage(int32 damage)
 {
+    // Classic 1.60 has no PetSpellPower field (its bit is the owner's ranged hit, UF::ActivePlayerData::UiRangedHitModifier)
     m_bonusSpellDamage = damage;
-    if (Player* playerOwner = GetOwner()->ToPlayer())
-        playerOwner->SetPetSpellPower(damage);
 }

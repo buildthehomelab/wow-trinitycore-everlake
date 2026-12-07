@@ -40,6 +40,7 @@
 #include "SpellScript.h"
 #include "Unit.h"
 #include "World.h"
+#include <algorithm>
 #include <cmath>
 
 enum ClassicMageTalentSpells
@@ -827,6 +828,58 @@ class classic_spell_mage_armor_chill : public AuraScript
     void Register() override
     {
         AfterEffectApply += AuraEffectApplyFn(classic_spell_mage_armor_chill::HandleApply, EFFECT_0, SPELL_AURA_MOD_DECREASE_SPEED, AURA_EFFECT_HANDLE_REAL_OR_REAPPLY_MASK);
+    }
+};
+
+// The share of a proc chance a spell keeps for its rank's level: all of it down to 12 levels under the caster, none from 32 levels
+// under, a straight line between (wowsims/forever, MIT, docs/evidence EV-0116, EV-0149). A spell with no level keeps it all.
+static float ClassicSpellLevelProcShare(Unit const* caster, SpellInfo const* spellInfo)
+{
+    if (!spellInfo->SpellLevel)
+        return 1.0f;
+    float const share = (float(spellInfo->SpellLevel) + 32.0f - float(caster->GetLevel())) / 20.0f;
+    return std::clamp(share, 0.0f, 1.0f);
+}
+
+// 10, 6141, 8427, 10185, 10186, 10187 - Blizzard: a cast rolls Arcane Concentration once as the channel starts, however many enemies
+// stand in the area, at the share of the talent's chance the rank keeps for its level; the ticks never roll it. Live logs, 11 November
+// to 1 December: 8.76% of rank 6 casts at 5 points, none of rank 1 at level 60; a server change at 1 December 01:00 UTC took away the
+// second roll a cast had (wowsims/forever, MIT, docs/evidence EV-0116). Our ticks deal their damage in classic_spell_ground_area_damage
+// with no proc event, so a Blizzard never gave Clearcasting before. The roll shares the talent's 1 s proc cooldown, like the Arcane
+// Missiles channel start.
+class classic_spell_mage_blizzard_concentration : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellEffect({ { SPELL_MAGE_ARCANE_CONCENTRATION, EFFECT_0 } });
+    }
+
+    void HandleAfterCast()
+    {
+        Unit* caster = GetCaster();
+        Aura* talent = caster->GetAura(SPELL_MAGE_ARCANE_CONCENTRATION);
+        AuraEffect* chance = talent ? talent->GetEffect(EFFECT_0) : nullptr;
+        if (!chance)
+            return;
+
+        uint32 const clearcasting = chance->GetSpellEffectInfo().TriggerSpell;
+        TimePoint const now = GameTime::Now();
+        if (!clearcasting || talent->IsProcOnCooldown(now))
+            return;
+
+        float const share = ClassicSpellLevelProcShare(caster, GetSpellInfo());
+        if (share <= 0.0f || !roll_chance(float(chance->GetAmount()) * share))
+            return;
+
+        if (SpellProcEntry const* procEntry = sSpellMgr->GetSpellProcEntry(talent->GetSpellInfo()))
+            talent->AddProcCooldown(procEntry, now);
+
+        caster->CastSpell(caster, clearcasting, CastSpellExtraArgs(chance));
+    }
+
+    void Register() override
+    {
+        AfterCast += SpellCastFn(classic_spell_mage_blizzard_concentration::HandleAfterCast);
     }
 };
 
@@ -2167,6 +2220,7 @@ void AddSC_classic_talents_mage_shaman()
     RegisterSpellScript(classic_spell_mage_missile_barrage);
     RegisterSpellScript(classic_spell_mage_arcane_missiles_barrage);
     RegisterSpellScript(classic_spell_mage_arcane_missiles_concentration);
+    RegisterSpellScript(classic_spell_mage_blizzard_concentration);
 
     // Shaman
     RegisterSpellScript(classic_spell_sha_flurry);
