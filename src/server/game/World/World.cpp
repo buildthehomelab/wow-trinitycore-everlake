@@ -176,6 +176,7 @@ World::World()
     mail_timer = 0;
     mail_timer_expires = 0;
     blackmarket_timer = 0;
+    m_dayCycleShownDay = -1;
 
     m_isClosed = false;
 
@@ -809,10 +810,14 @@ void World::LoadConfigSettings(bool reload)
         { .Name = "ResetSchedule.WeekDay"sv, .DefaultValue = 2, .Index = CONFIG_RESET_SCHEDULE_WEEK_DAY, .Min = 0, .Max = 6 },
         { .Name = "ResetSchedule.Hour"sv, .DefaultValue = 15, .Index = CONFIG_RESET_SCHEDULE_HOUR, .Min = 0, .Max = 23 },
         { .Name = "Instance.UnloadDelay"sv, .DefaultValue = 30 * MINUTE * IN_MILLISECONDS, .Index = CONFIG_INSTANCE_UNLOAD_DELAY },
+        // 0 = the map's own player count (MapDifficulty); a larger value raises how many players an instance takes, never lowers it.
+        // 40 is the most a group (raid) holds. See InstanceMap::GetPlayerCapacity.
+        { .Name = "Instance.MaxPlayers.Dungeon"sv, .DefaultValue = 0, .Index = CONFIG_INSTANCE_MAX_PLAYERS_DUNGEON, .Min = 0, .Max = 40 },
+        { .Name = "Instance.MaxPlayers.Raid"sv, .DefaultValue = 0, .Index = CONFIG_INSTANCE_MAX_PLAYERS_RAID, .Min = 0, .Max = 40 },
         { .Name = "Quests.DailyResetTime"sv, .DefaultValue = 3, .Index = CONFIG_DAILY_QUEST_RESET_TIME_HOUR, .Min = 0, .Max = 23 },
         { .Name = "Quests.WeeklyResetWDay"sv, .DefaultValue = 3, .Index = CONFIG_WEEKLY_QUEST_RESET_TIME_WDAY, .Min = 0, .Max = 6 },
         { .Name = "MaxPrimaryTradeSkill"sv, .DefaultValue = 2, .Index = CONFIG_MAX_PRIMARY_TRADE_SKILL },
-        { .Name = "MinPetitionSigns"sv, .DefaultValue = 4, .Index = CONFIG_MIN_PETITION_SIGNS, .Max = 4 },
+        { .Name = "MinPetitionSigns"sv, .DefaultValue = 4, .Index = CONFIG_MIN_PETITION_SIGNS, .Max = 9 },
         { .Name = "GM.LoginState"sv, .DefaultValue = 2, .Index = CONFIG_GM_LOGIN_STATE },
         { .Name = "GM.Visible"sv, .DefaultValue = 2, .Index = CONFIG_GM_VISIBLE_STATE },
         { .Name = "GM.Chat"sv, .DefaultValue = 2, .Index = CONFIG_GM_CHAT },
@@ -2158,6 +2163,8 @@ bool World::SetInitialWorldSettings()
 
     m_timers[WUPDATE_CHANNEL_SAVE].SetInterval(getIntConfig(CONFIG_PRESERVE_CUSTOM_CHANNEL_INTERVAL) * MINUTE * IN_MILLISECONDS);
 
+    m_timers[WUPDATE_DAY_CYCLE].SetInterval(IN_MILLISECONDS);   // the sky's midnight, checked every second (UpdateDayCycle)
+
     //to set mailtimer to return mails every day between 4 and 5 am
     //mailtimer is increased when updating auctions
     //one second is 1000 -(tested on win system)
@@ -2333,6 +2340,12 @@ void World::Update(uint32 diff)
             m_timers[i].Update(diff);
         else
             m_timers[i].SetCurrent(0);
+    }
+
+    if (m_timers[WUPDATE_DAY_CYCLE].Passed())
+    {
+        m_timers[WUPDATE_DAY_CYCLE].Reset();
+        UpdateDayCycle();
     }
 
     ///- Update Who List Storage
@@ -3078,6 +3091,28 @@ void World::_UpdateGameTime()
         else
             ShutdownServ(uint32(std::max<time_t>(m_NextAutoRestart - GameTime::GetGameTime(), 1)), SHUTDOWN_MASK_RESTART, RESTART_EXIT_CODE);
     }
+}
+
+// The client moves its own date on each time the sky's clock it was given passes midnight (DayCycle::ShownDay), which at
+// Forever.DayCycle.Speed 2 or more happens several times a real day: its date, calendar and holidays ran days ahead of the
+// realm's until the next login. Sending the clock again then puts the realm's date back; the hour sent is the one the client
+// shows already, so the sky does not jump. At speed 1 this is the realm's own midnight. Characters on .time day / night get
+// it too: their clock stands still, and without it their date would stay the day they logged in.
+void World::UpdateDayCycle()
+{
+    int64 const shownDay = DayCycle::ShownDay(int64(GameTime::GetLocalGameTime()), getIntConfig(CONFIG_FOREVER_DAY_CYCLE_SPEED));
+    if (shownDay == m_dayCycleShownDay)
+        return;
+
+    bool const first = m_dayCycleShownDay < 0;
+    m_dayCycleShownDay = shownDay;
+    if (first)
+        return;   // every player got the clock at login
+
+    for (auto const& [accountId, session] : m_sessions)
+        if (Player* player = session ? session->GetPlayer() : nullptr)
+            if (player->IsInWorld())
+                player->SendDayCycle();
 }
 
 /// Shutdown the server

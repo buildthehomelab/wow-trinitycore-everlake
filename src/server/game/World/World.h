@@ -96,6 +96,7 @@ enum WorldTimers
     WUPDATE_CHECK_FILECHANGES,
     WUPDATE_WHO_LIST,
     WUPDATE_CHANNEL_SAVE,
+    WUPDATE_DAY_CYCLE,
     WUPDATE_COUNT
 };
 
@@ -299,6 +300,8 @@ enum WorldIntConfigs : uint32
     CONFIG_RESET_SCHEDULE_WEEK_DAY,
     CONFIG_RESET_SCHEDULE_HOUR,
     CONFIG_INSTANCE_UNLOAD_DELAY,
+    CONFIG_INSTANCE_MAX_PLAYERS_DUNGEON,
+    CONFIG_INSTANCE_MAX_PLAYERS_RAID,
     CONFIG_DAILY_QUEST_RESET_TIME_HOUR,
     CONFIG_WEEKLY_QUEST_RESET_TIME_WDAY,
     CONFIG_MAX_PRIMARY_TRADE_SKILL,
@@ -841,6 +844,8 @@ class TC_GAME_API World
 
     protected:
         void _UpdateGameTime();
+        // the sky's clock again for every player when the shown clock passes midnight, so the client's date stays the realm's
+        void UpdateDayCycle();
 
         // callback for UpdateRealmCharacters
         void _UpdateRealmCharCount(PreparedQueryResult resultCharCount);
@@ -877,6 +882,7 @@ class TC_GAME_API World
         time_t mail_timer;
         time_t mail_timer_expires;
         time_t blackmarket_timer;
+        int64 m_dayCycleShownDay;           // DayCycle::ShownDay last sent to the players; -1 before the first check
 
         SessionMap m_sessions;
         std::unordered_multimap<ObjectGuid, WorldSession*> m_sessionsByBnetGuid;

@@ -4051,6 +4051,13 @@ void SpellMgr::LoadClassicVersusBonus()
                 continue;
             }
 
+            // A ProcOnly row names only the enemies: no factor to read
+            if (kind == uint8(ClassicVersusBonus::Kind::ProcOnly))
+            {
+                mClassicVersusBonus[(uint64(spellId) << 8) | kind] = { spellId, 0, 1.0f, groups, types };
+                continue;
+            }
+
             SpellInfo const* source = GetSpellInfo(sourceSpellId, DIFFICULTY_NONE);
             if (!source)
             {
@@ -4189,6 +4196,14 @@ SpellMgr::ClassicCrateBundle const* SpellMgr::GetClassicCrateBundle(uint32 spell
     return itr != bundles->end() ? &*itr : nullptr;
 }
 
+bool SpellMgr::IsClassicVersusProcExcluded(uint32 spellId, Unit const* enemy) const
+{
+    ClassicVersusBonusEntry const* only = GetClassicVersusBonus(spellId, ClassicVersusBonus::Kind::ProcOnly);
+    if (!only)
+        return false;
+    return !enemy || !ClassicVersusBonus::Matches(only->Groups, only->CreatureTypes, GetClassicVersusGroups(enemy), enemy->GetCreatureTypeMask());
+}
+
 void SpellMgr::LoadSpellInfoCorrections()
 {
     uint32 oldMSTime = getMSTime();
@@ -4265,6 +4280,18 @@ void SpellMgr::LoadSpellInfoCorrections()
     ApplySpellFix({ 20467, 20963, 20964, 20965, 20966 }, [](SpellInfo* spellInfo)
     {
         spellInfo->AttributesEx4 |= SPELL_ATTR4_SUPPRESS_WEAPON_PROCS;
+    });
+
+    // Explosive Trap Effect rank 3 (14315): the client gives its blast (effect 0) the target "units around the trap by entry", which no
+    // data narrows; ranks 1 and 2 (13812, 14314) have the enemy area target with the same 10 yd radius. Unnarrowed it hit the hunter, the
+    // party and friendly guards (Discord 12-03, Udes and Zapgun; PC check cs2-1203-0006). A target filter on the entry area left the blast
+    // with no target at all on dev (cs2-1203-0007: only the burn ticked), so the blast takes the enemy area target of the lower ranks.
+    ApplySpellFix({ 14315 }, [](SpellInfo* spellInfo)
+    {
+        ApplySpellEffectFix(spellInfo, EFFECT_0, [](SpellEffectInfo* spellEffectInfo)
+        {
+            spellEffectInfo->TargetB = SpellImplicitTargetInfo(TARGET_UNIT_SRC_AREA_ENEMY);
+        });
     });
 
     // Forever quest Testing the Wells: the Well Testing Kit's dummy (1258773) aims at a "nearby entry" that no data names; it hits the
@@ -4441,6 +4468,19 @@ void SpellMgr::LoadSpellInfoCorrections()
 
     // Classic 1.60 Eskhandar's Rake (proc of Eskhandar's claws): "causes them to bleed", but the client gives it the snare mechanic
     // alone, so its bleed was reduced by armor. Bleeds of item effects ignore armor (Blizzard, hotfix of 1 December 2026)
+    ApplySpellFix({ 22639 }, [](SpellInfo* spellInfo)
+    {
+        spellInfo->AttributesCu |= SPELL_ATTR0_CU_IGNORE_ARMOR;
+    });
+
+    // Classic 1.60 Demoralizing Roar (every rank): taps its targets to the druid when cast (Blizzard, hotfix of 1 December 2026)
+    ApplySpellFix({ 99, 1735, 9490, 9747, 9898 }, [](SpellInfo* spellInfo)
+    {
+        spellInfo->AttributesEx6 |= SPELL_ATTR6_TAPS_IMMEDIATELY;
+    });
+
+    // Classic 1.60 Eskhandar's Rake (proc of Eskhandar's claws): "causes them to bleed", but the client gives it the snare mechanic
+    // alone, so its bleed was reduced by armor. Bleeds of item effects ignore armor (Blizzard, hotfix of 1 December 2026; Everlake 7d3546eb)
     ApplySpellFix({ 22639 }, [](SpellInfo* spellInfo)
     {
         spellInfo->AttributesCu |= SPELL_ATTR0_CU_IGNORE_ARMOR;
@@ -5710,6 +5750,15 @@ void SpellMgr::LoadSpellInfoCorrections()
 
     // Spore - Spore Visual
     ApplySpellFix({ 42525 }, [](SpellInfo* spellInfo)
+    {
+        spellInfo->AttributesEx3 |= SPELL_ATTR3_ALLOW_AURA_WHILE_DEAD;
+        spellInfo->AttributesEx2 |= SPELL_ATTR2_ALLOW_DEAD_TARGET;
+    });
+
+    // Permanent Feign Death (Sneed's Shredder, The Deadmines). Live (Karrz's sniff of 2 Dec 2026 15:07): the Shredder dies, its auras are
+    // cleared, then it casts this on itself and the aura is applied to the dead Shredder (SMSG_AURA_UPDATE before the cast). The client row
+    // has neither the dead-target nor the aura-while-dead attribute, so the aura was refused on the corpse.
+    ApplySpellFix({ 460742 }, [](SpellInfo* spellInfo)
     {
         spellInfo->AttributesEx3 |= SPELL_ATTR3_ALLOW_AURA_WHILE_DEAD;
         spellInfo->AttributesEx2 |= SPELL_ATTR2_ALLOW_DEAD_TARGET;

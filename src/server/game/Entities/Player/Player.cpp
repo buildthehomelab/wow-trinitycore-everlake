@@ -84,6 +84,7 @@
 #include "InstanceLockMgr.h"
 #include "InstancePackets.h"
 #include "InstanceScript.h"
+#include "ItemBonusMgr.h"
 #include "ItemPackets.h"
 #include "Language.h"
 #include "LanguageMgr.h"
@@ -127,6 +128,7 @@
 #include "ReputationMgr.h"
 #include "RestMgr.h"
 #include "Scenario.h"
+#include "ScriptMgr.h"
 #include "SkillDiscovery.h"
 #include "SocialMgr.h"
 #include "Spell.h"
@@ -139,7 +141,6 @@
 #include "StringConvert.h"
 #include "TalentPackets.h"
 #include "TerrainMgr.h"
-#include "Timezone.h"
 #include "ToyPackets.h"
 #include "TradeData.h"
 #include "TraitMgr.h"
@@ -251,6 +252,7 @@ Player::Player(WorldSession* session) : Unit(true), m_sceneMgr(this)
 
     m_environmentalDamageTimer = 1 * IN_MILLISECONDS;
     m_MirrorTimerFlags = UNDERWATER_NONE;
+    m_wasSwimmingOrSubmerged = false;
 
     m_hostileReferenceCheckTimer = 0;
     m_drunkTimer = 0;
@@ -695,6 +697,8 @@ uint32 Player::EnvironmentalDamage(EnviromentalDamage type, uint32 damage)
         }
 
         UpdateCriteria(CriteriaType::DieFromEnviromentalDamage, 1, type);
+
+        sScriptMgr->OnPlayerEnvironmentalDeath(this, uint8(type));
     }
 
     return final_damage;
@@ -832,7 +836,7 @@ void Player::UpdateMirrorTimers(uint32 diff)
         m_environmentalDamageTimer -= diff;
         if (m_environmentalDamageTimer < 0)
         {
-            m_environmentalDamageTimer += 1 * IN_MILLISECONDS;
+            m_environmentalDamageTimer += 2 * IN_MILLISECONDS;   // lava ticks every 2 s, as on WoW Forever and classic (Karrz1/ForeverCore #530, D4rd0)
             // Calculate and deal damage
             uint32 damage = getEnvironmentalDamage(DAMAGE_LAVA);
             if (m_MirrorTimerFlags & UNDERWATER_INLAVA)
@@ -3593,6 +3597,8 @@ void Player::LearnSpell(uint32 spell_id, bool dependent, int32 fromSkill /*= 0*/
             learnedSpellInfo.TraitDefinitionID = int32(trait->DefinitionId);
         learnedSpells.SuppressMessaging = suppressMessaging;
         SendDirectMessage(learnedSpells.Write());
+
+        sScriptMgr->OnPlayerLearnSpell(this, spell_id);
     }
 
     // learn all disabled higher ranks and required spells (recursive)
@@ -4871,6 +4877,8 @@ void Player::ResurrectPlayer(float restore_percent, bool applySickness)
     // in the 1.60 data), so RemoveAllAurasOnDeath removed it and nothing cast it again until the item was re-equipped. Every raider
     // who died once was then open to Shadow Flame's burn 22682 with the cloak still on (BWL Nefarian, dev realm 2026-11-13).
     CastAllEquipSpellsLostOnDeath();
+
+    sScriptMgr->OnPlayerResurrect(this);
 
     if (!applySickness)
         return;
@@ -6395,6 +6403,15 @@ void Player::SetSkill(uint32 id, uint16 step, uint16 newVal, uint16 maxVal)
         }
     }
 
+    // report the stored value at the end, after the child lines were synced
+    uint16 const oldSkillValue = GetPureSkillValue(id);
+    auto notifySkillChange = Trinity::make_unique_ptr_with_deleter(this, [id, oldSkillValue](Player* player)
+    {
+        uint16 const newSkillValue = player->GetPureSkillValue(id);
+        if (newSkillValue != oldSkillValue && !player->GetSession()->PlayerLoading())
+            sScriptMgr->OnPlayerSkillChange(player, id, oldSkillValue, newSkillValue);
+    });
+
     // after the profession itself changed, its child lines are updated to match (see the end of this function)
     auto syncChildren = Trinity::make_unique_ptr_with_deleter(this, [id, classicProfessionChild](Player* player)
     {
@@ -7089,7 +7106,9 @@ void Player::CheckAreaExplore()
                     XP = std::max(minScaledXP, XP);
                 }
 
-                XP += XP * GetTotalAuraMultiplier(SPELL_AURA_MOD_EXPLORATION_EXPERIENCE);
+                // The multiplier is 1.0 with no aura (100% + each aura's percent), so it scales XP; adding XP * multiplier doubled every
+                // discovery (official beta sniff: a level 6 area gave a level 6 char 55 XP = exploration_basexp level 6)
+                XP = uint32(XP * GetTotalAuraMultiplier(SPELL_AURA_MOD_EXPLORATION_EXPERIENCE));
 
                 GiveXP(XP, nullptr);
                 SendExplorationExperience(areaId, XP);
@@ -12596,7 +12615,11 @@ InventoryResult Player::CanUseItem(ItemTemplate const* proto, bool skipRequiredL
         if (ChrSpecialization(artifact->ChrSpecializationID) != GetPrimarySpecialization())
             return EQUIP_ERR_CANT_USE_ITEM;
 
-    return EQUIP_ERR_OK;
+    // A load can check items that are already equipped; a refusal there would mail the item away (_LoadInventory)
+    if (IsLoading())
+        return EQUIP_ERR_OK;
+
+    return sScriptMgr->OnPlayerCanUseItem(this, proto);
 }
 
 InventoryResult Player::CanRollNeedForItem(ItemTemplate const* proto, Map const* map, bool restrictOnlyLfg) const
@@ -12721,6 +12744,9 @@ Item* Player::StoreNewItem(ItemPosCountVec const& pos, uint32 itemId, bool updat
         // (the last arrows sold, mailed or destroyed instead of shot), and then new ammo was never picked up until a relog.
         if (item->GetTemplate()->GetClass() == ITEM_CLASS_PROJECTILE && (!GetAmmoId() || !HasItemCount(GetAmmoId())))
             AutoSelectAmmo();
+
+        if (!IsLoading())
+            sScriptMgr->OnPlayerItemAdd(this, item);
     }
 
     return item;
@@ -12862,6 +12888,12 @@ Item* Player::EquipNewItem(uint16 pos, uint32 item, ItemContext context, bool up
         UpdateCriteria(CriteriaType::ObtainAnyItem, item, 1);
         Item* equippedItem = EquipItem(pos, pItem, update);
         ItemAddedQuestCheck(item, 1);
+
+        // A new item equipped straight from the vendor, quest reward or character bank does not pass through
+        // StoreNewItem, so report it here as well
+        if (equippedItem && !IsLoading())
+            sScriptMgr->OnPlayerItemAdd(this, equippedItem);
+
         return equippedItem;
     }
 
@@ -12994,6 +13026,10 @@ Item* Player::EquipItem(uint16 pos, Item* pItem, bool update)
     UpdateCriteria(CriteriaType::EquipItemInSlot, slot, pItem->GetEntry());
 
     UpdateAverageItemLevelEquipped();
+
+    // Bags and profession gear are equipped through this function too, but the unequip hooks cover equipment slots only
+    if (!IsLoading() && slot < EQUIPMENT_SLOT_END)
+        sScriptMgr->OnPlayerItemEquip(this, pItem, bag, slot);
 
     return pItem;
 }
@@ -13369,6 +13405,9 @@ void Player::RemoveItem(uint8 bag, uint8 slot, bool update)
                 SetVisibleItemSlot(slot, nullptr);
                 if (slot == EQUIPMENT_SLOT_MAINHAND || slot == EQUIPMENT_SLOT_OFFHAND)
                     CheckTitanGripPenalty();
+
+                if (!IsLoading())
+                    sScriptMgr->OnPlayerItemUnequip(this, pItem, bag, slot);
             }
         }
         else if (Bag* pBag = GetBagByPos(bag))
@@ -13433,6 +13472,9 @@ void Player::MoveItemToInventory(ItemPosCountVec const& dest, Item* pItem, bool 
     // update quest counters
     ItemAddedQuestCheck(itemId, count);
     UpdateCriteria(CriteriaType::ObtainAnyItem, itemId, count);
+
+    // pItem can already be deleted after a stack merge, so report the stack it was stored in
+    sScriptMgr->OnPlayerItemAdd(this, pLastItem);
 }
 
 void Player::DestroyItem(uint8 bag, uint8 slot, bool update)
@@ -13507,6 +13549,10 @@ void Player::DestroyItem(uint8 bag, uint8 slot, bool update)
             }
 
             m_items[slot] = nullptr;
+
+            // Report once the slot is empty, as RemoveItem does; the item itself is deleted further below
+            if (!IsLoading() && slot < EQUIPMENT_SLOT_END)
+                sScriptMgr->OnPlayerItemUnequip(this, pItem, bag, slot);
         }
         else if (Bag* pBag = GetBagByPos(bag))
             pBag->RemoveItem(slot, update);
@@ -24041,7 +24087,11 @@ void Player::RemovePet(Pet* pet, PetSaveMode mode, bool returnreagent)
 
     SetMinion(pet, false);
 
-    pet->AddObjectToRemoveList();
+    // A pet still loading is not in the world yet (it enters only once its async load completes) and
+    // the load callback owns the object: it disposes of it when it sees m_removed. Queueing it for map
+    // removal here would free it under the callback's feet.
+    if (!pet->IsLoading())
+        pet->AddObjectToRemoveList();
     pet->m_removed = true;
 
     if (pet->isControlled())
@@ -26701,8 +26751,15 @@ inline void BeforeVisibilityDestroy(T* /*t*/, Player* /*p*/) { }
 template<>
 inline void BeforeVisibilityDestroy<Creature>(Creature* t, Player* p)
 {
+    // The owner's pet going out of sight is the same case Player::Update and Pet::Update handle: put it away so it comes back once
+    // the owner is on the ground again. This visibility path dismissed it for good, and on a taxi it usually fired first, so a
+    // hunter's pet was gone after every flight (player report, 28 Nov). Not catching up here: no relocation inside a visibility update.
     if (p->GetPetGUID() == t->GetGUID() && t->IsPet())
-        t->ToPet()->Remove(PET_SAVE_NOT_IN_SLOT, true);
+    {
+        Pet* pet = t->ToPet();
+        if (!(pet->isControlled() && pet->ParkForOwnerTravel()))
+            pet->Remove(PET_SAVE_NOT_IN_SLOT, true);
+    }
 
     if (Vignettes::VignetteData const* vignette = t->GetVignette())
     {
@@ -27253,8 +27310,7 @@ void Player::SendDayCycle() const
 {
     WowTime const& now = *GameTime::GetWowTime();
     // the realm's wall clock to the second (WowTime holds whole minutes, a minute that a fast sky would multiply)
-    int64 const localSeconds = int64(GameTime::GetGameTime())
-        + std::chrono::duration_cast<Seconds>(Trinity::Timezone::GetSystemZoneOffsetAt(GameTime::GetSystemTime())).count();
+    int64 const localSeconds = int64(GameTime::GetLocalGameTime());
     DayCycle::SkyClock const sky = DayCycle::ShownClock(localSeconds, sWorld->getIntConfig(CONFIG_FOREVER_DAY_CYCLE_SPEED), GetSkyMode());
 
     WorldPackets::Misc::LoginSetTimeSpeed loginSetTimeSpeed;
@@ -29294,9 +29350,11 @@ void Player::ProcessPositionDataChanged(PositionFullTerrainStatus const& data)
 
     UpdateLiquidMirrorTimerFlagsOnPositionChange(data.liquidInfo);
 
-    // mount capability depends on liquid state change
-    if (oldLiquidStatus != GetLiquidStatus())
+    // mount capability depends on liquid state change, and on starting or stopping to swim in the same liquid status
+    bool const swimming = IsSwimmingOrSubmerged();
+    if (oldLiquidStatus != GetLiquidStatus() || swimming != m_wasSwimmingOrSubmerged)
         UpdateMountCapability();
+    m_wasSwimmingOrSubmerged = swimming;
 }
 
 void Player::UpdateLiquidMirrorTimerFlagsOnPositionChange(Optional<LiquidData> const& newLiquidData)
@@ -29363,6 +29421,8 @@ void Player::AtEnterCombat()
     Unit::AtEnterCombat();
     if (GetCombatManager().HasPvPCombat())
         EnablePvpRules(true);
+
+    sScriptMgr->OnPlayerEnterCombat(this, GetCombatManager().GetAnyTarget());
 }
 
 void Player::AtExitCombat()
@@ -29379,6 +29439,8 @@ void Player::AtExitCombat()
         if (int32 const duration = int32(lingeringRage->GetAmount()); duration > 0)
             CastSpell(this, 1323965, CastSpellExtraArgs(TRIGGERED_FULL_MASK).AddSpellMod(SPELLVALUE_DURATION, duration));
     }
+
+    sScriptMgr->OnPlayerLeaveCombat(this);
 }
 
 float Player::GetBlockPercent(uint8 attackerLevel) const
@@ -29701,6 +29763,50 @@ void Player::StoreLootItem(ObjectGuid lootWorldObjectGuid, uint8 lootSlot, Loot*
     {
         case LootItemType::Item:
         {
+            // Loot.JunkToGold = 1: a looted grey item is paid out at its vendor price instead of going into the bags (like
+            // AzerothCore's mod-junk-to-gold). Done here, before the item exists: destroying a just-stored item in the
+            // OnPlayerLootItem hook would free it while the code below still uses it. Not for bots, quest items or
+            // greys without a sell price; at the gold cap the item is looted normally.
+            if (!GetSession()->IsBot() && sConfigMgr->GetBoolDefault("Loot.JunkToGold", false))
+            {
+                ItemTemplate const* proto = sObjectMgr->GetItemTemplate(item->itemid);
+                if (proto && proto->GetQuality() == ITEM_QUALITY_POOR && proto->GetSellPrice() > 0
+                    && proto->GetBonding() != BIND_QUEST && !proto->GetStartQuest())
+                {
+                    uint64 const money = uint64(proto->GetSellPrice()) * item->count;
+                    if (ModifyMoney(int64(money), false))
+                    {
+                        // Looting it would have collected its appearance (CollectionMgr::AddItemAppearance: items that never
+                        // bind, or bind on pickup, count as soon as the player has one). The item is never created here, so
+                        // collect it the same way, with the appearance its bonuses give it (as StoreNewItem below would).
+                        if (proto->GetBonding() == BIND_NONE || proto->GetBonding() == BIND_ON_ACQUIRE)
+                        {
+                            BonusData bonusData;
+                            bonusData.Initialize(proto);
+                            for (int32 bonusListId : ItemBonusMgr::GetBonusListsForItem(item->itemid, item->context))
+                                bonusData.AddBonusList(bonusListId);
+                            if (item->randomBonusListId)
+                                bonusData.AddBonusList(item->randomBonusListId);
+                            GetSession()->GetCollectionMgr()->AddItemAppearance(item->itemid, bonusData.AppearanceModID);
+                        }
+
+                        loot->LogGiven(GetMap(), GetName().c_str(), *item, "sold as junk (Loot.JunkToGold)");
+                        if (!sConfigMgr->GetBoolDefault("Loot.JunkToGold.Message", true))
+                            break;
+                        std::string price;
+                        if (money >= 10000) price += Trinity::StringFormat("{}g ", money / 10000);
+                        if (money >= 100 && (money % 10000) / 100) price += Trinity::StringFormat("{}s ", (money % 10000) / 100);
+                        if (money % 100 || money < 100) price += Trinity::StringFormat("{}c", money % 100);
+                        std::string const itemName = proto->GetName(GetSession()->GetSessionDbcLocale());
+                        if (item->count > 1)
+                            ChatHandler(GetSession()).PSendSysMessage("|cff9d9d9d[%s]|r x%u sold for %s.", itemName.c_str(), uint32(item->count), price.c_str());
+                        else
+                            ChatHandler(GetSession()).PSendSysMessage("|cff9d9d9d[%s]|r sold for %s.", itemName.c_str(), price.c_str());
+                        break;
+                    }
+                }
+            }
+
             ItemPosCountVec dest;
             InventoryResult msg = CanStoreNewItem(NULL_BAG, NULL_SLOT, dest, item->itemid, item->count);
             if (msg != EQUIP_ERR_OK)
@@ -30209,6 +30315,8 @@ TalentLearnResult Player::LearnTalent(uint32 talentId, int32* spellOnCooldown)
         return TALENT_FAILED_UNKNOWN;
 
     TC_LOG_DEBUG("misc", "Player::LearnTalent: TalentID: {} Spell: {} Group: {}\n", talentId, spellid, GetActiveTalentGroup());
+
+    sScriptMgr->OnPlayerLearnTalent(this, talentId, spellid);
 
     return TALENT_LEARN_OK;
 }
