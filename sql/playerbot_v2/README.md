@@ -56,6 +56,8 @@ Applied in ascending numeric order; each file records itself in
   - `0091_blackrock_depths_route_through_the_ring_of_law.sql` [0072] — (shared DB) Blackrock Depths route to Pyromancer Loregrain through the Ring of Law and the stands (281 crumbs), not under his balcony
   - `0092_blackrock_depths_route_into_the_ring_of_law_trigger.sql` [0073] — (shared DB) the same route with a crumb on the Ring of Law's area trigger 1526, so the bots start the event as a player does
   - `0093_shapers_terrace_route_to_the_green_panel.sql` [0074] — (shared DB) Shaper's Terrace route with the leg from Tor'Rel to the green Archival Panel that calls Vitrix (228 crumbs)
+- Karrz1/ForeverCore PR #538 (OxideGer, ForeverBot Creator), renumbered (his number in brackets):
+  - `0094_forever_bot_creator.sql` [0075] — `playerbot_v2_creator_cooldown` (the Creator's per-account cooldowns, kept across restarts) and `playerbot_v2_creator_audit` (what players created, renamed and restyled, and refused attempts). The Creator stays off without it (`Creator::kRequiredMigration`), whatever `Playerbot.Creator.Enable` says
 - `9003_bot_text_pools.sql` — (shared DB) the say / party / guild chat lines that were hard-coded, moved into the text table (Karrz's 0067)
 
 ## Discipline

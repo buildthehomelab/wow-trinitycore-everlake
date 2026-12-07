@@ -52,3 +52,7 @@ redistributing. Source files of the module do not carry per-file headers; this n
   ([buildthehomelab/wow-everlake-world-data](https://github.com/buildthehomelab/wow-everlake-world-data), GPL-3.0), which in turn
   credits EG Link (CC BY 4.0), Polestar forever-db, QuestieDB, ForeverDB.net (GPL-3.0), NorgannonDB by zmarotrix (GPL-3.0) and Icy Veins'
   WoW Forever database (db.icy-veins.com/wow-forever). Changed: compared with our world and only rows we lacked were written as ours.
+- LazyKey module (`src/modules/LazyKey`, the one-button rotation `.lazy`): the rules (`LazyKeyRules.h`, `LazyLockRules.h` and the
+  per-class headers) and their glue (`LazyKeyPress.cpp`, `LazyLockPress.cpp`) are Karrz's lazy keys, moved from Playerbot V2 by jabartik
+  (Karrz1/ForeverCore #525, #526, #535); none of it comes from agatho's PlayerbotV2. The game actions (`LazyKeyGame.cpp`: cast, swing,
+  pet attack, trinkets, spec, power) were written new, modelled on core's own client handlers. Licensed GPL-2.0-or-later.

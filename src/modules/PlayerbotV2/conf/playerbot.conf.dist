@@ -443,6 +443,43 @@ Playerbot.World.Questing = 0
 # minions and cultists there and walk to the nearest necropolis camp. 0 keeps them out of it. Read at the first use (restart).
 Playerbot.World.ScourgeInvasion = 1
 
+# World-boss response (Fleet/WorldBossResponder, docs/playerbot/WORLD_BOSS_RESPONSE.md). A living world boss (Creature::isWorldBoss) on an
+# open-world map (never a dungeon, raid, battleground or arena) that fights, or has stood ready for StandbySeconds, is answered once per
+# boss and faction within CooldownSeconds: one raid group of free world bots per faction (no owner, no player's group, not in an
+# instance, battleground or queue, not reserved for another boss, not in a fight of their own, MinLevel and up, within DetectionRadius of
+# the boss) is formed by the shared group builder. Its bots are reserved until the event ends: no spawner pass logs them out or moves
+# them, no other filler takes them. They gather at an assembly point near the boss and attack only when MinBots of the group stand
+# within AssembleRadius (tanks first, melee once the boss fights, ranged and healers at 25 y). The event ends on the boss's death,
+# despawn, reset (out of combat 30 s after the attack), EventTimeoutSeconds or a failed group (none formed in 3 min, never gathered in
+# 10 min, below MinBots, or nobody of it left within EngageRadius); the bots are released and their group is disbanded (a group a real
+# player has joined since is left alone). Real players' groups and bot companions are never drafted or changed.
+# Re-read every 15 s, so a `.reload config` takes effect without a restart. GM: .playerbot worldboss status | start [entry] | stop.
+#   Enable                1 = on, 0 = off (a running event ends at the next re-read)
+#   MinBots               smallest group that may answer (2..MaxBots); fewer free bots in reach = no response for that faction
+#   MaxBots               largest group per faction (2..40); role mix: 1 tank (2 from 15 bots), a healer per 5 bots (at least 2), rest DPS
+#   MinLevel              lowest bot level drafted
+#   DetectionRadius       yards from the boss a bot may be drafted from
+#   AssembleRadius        yards from the boss that count as gathered; the assembly point lies at half of it (at most 40 y)
+#   EngageRadius          yards from the boss that count as fighting (at least AssembleRadius)
+#   CooldownSeconds       one response per boss (creature entry) and faction within this time, counted from the start and again from the end
+#   StandbySeconds        an idle (not fighting) world boss counts as active after it has been seen this long; one in combat at once
+#   EventTimeoutSeconds   an event ends after this long whatever happens (at least 60)
+#   AllowNeutralResponse  0 = a boss hostile to neither faction is left alone; 1 = both factions answer it (they will pull it)
+#   Debug                 1 = a [world_boss] line per running event and second (phase, bots, boss in combat); 0 = only the few lines per
+#                         event (spotted, group formed, engages, released, ended), all with the prefix [world_boss]
+Playerbot.WorldBoss.Enable = 0
+Playerbot.WorldBoss.MinBots = 10
+Playerbot.WorldBoss.MaxBots = 20
+Playerbot.WorldBoss.MinLevel = 55
+Playerbot.WorldBoss.DetectionRadius = 500
+Playerbot.WorldBoss.AssembleRadius = 80
+Playerbot.WorldBoss.EngageRadius = 100
+Playerbot.WorldBoss.CooldownSeconds = 900
+Playerbot.WorldBoss.StandbySeconds = 60
+Playerbot.WorldBoss.EventTimeoutSeconds = 1800
+Playerbot.WorldBoss.AllowNeutralResponse = 0
+Playerbot.WorldBoss.Debug = 0
+
 # Small kindnesses of world bots for real players they pass: a priest's Fortitude, a mage's Intellect (mana users) or a druid's Mark
 # on a player who lacks it (one per player per BuffCooldownSec, whoever gives it), a heal from a passing priest, druid, paladin or
 # shaman for a player at or under HealHpPct health (one per player per HealCooldownSec, whoever gives it; the healer needs 40% mana,
@@ -947,6 +984,59 @@ Playerbot.Hire.Legend.HealthPct = 100
 Playerbot.Hire.Inn.Sells = "sellsword"
 Playerbot.Hire.Capital.Sells = "sellsword, veteran"
 Playerbot.Hire.BlackMarket.Sells = "legend"
+
+# ForeverBot Creator (Created by Tempritscher / OxideGer; src/modules/PlayerbotV2/Creator/README.md): players make their own
+# permanent companions with a name, surname, race, class, role, spec and look of their choosing (`.bot create`), check a name
+# (`.bot namecheck`), and rename, re-surname and restyle their own offline companions (`.bot rename`, `.bot surname`,
+# `.bot appearance`, `.bot randomize`). A created companion is an ordinary `.bot add` companion afterwards (`.bot call`,
+# `.bot dismiss`, `.bot delete` ...). Every rule of the realm still holds: legal race/class pairs of the player's faction only, the
+# companion comes at the owner's level through the normal companion setup, the group and instance caps, and with hired bots
+# (Playerbot.Hire.Mode) the Creator refuses to create (companions are hired there). Needs migration 0094.
+#   Playerbot.Creator.Enable                  1 = on. Default 0: the Creator is off until the realm's admin turns it on.
+#   Playerbot.Creator.Player.Create / .Surname / .Rename / .Customize / .Randomize
+#                                             each player feature on its own (1 = allowed, the default). Surnames also need the
+#                                             core's Classic.CharacterSurnames.
+#   Playerbot.Creator.MaxOwnedBots            the most permanent companions one account may own for `.bot create` to make
+#                                             another (0 = no Creator limit; `.bot add` keeps its own rules). 0-200, default 10.
+#   Playerbot.Creator.CreateCooldownSeconds   seconds between two creations of one account. 0-604800, default 10.
+#   Playerbot.Creator.RenameCooldownSeconds   seconds between two renames (and between two surname changes). 0-2592000, default 86400.
+#   Playerbot.Creator.CustomizeCooldownSeconds  seconds between two look changes. 0-604800, default 60.
+#                                             Cooldowns are per account and kept across reconnects and restarts.
+#   Playerbot.Creator.MaxRequestsPerMinute    Creator requests per account per minute, commands and add-on together. 1-600, default 30.
+#   Playerbot.Creator.CreateCost / RenameCost / SurnameCost / CustomizationCost / RandomizeCost
+#                                             price in copper, taken by the server when the request is accepted and paid back when
+#                                             the database write fails while the payer is online. 0 = free (default).
+#   Playerbot.Creator.AllowHiredCustomization 1 = hired companions may be renamed and restyled too. Default 0.
+#   Playerbot.Creator.AllowCreateInInstances  1 = `.bot create` works inside dungeons, raids and battlegrounds. Default 0.
+#   Playerbot.Creator.AllowRenameInInstances  1 = renames and look changes work while the player is inside one. Default 0.
+#   Playerbot.Creator.GM.OverrideLimits       1 = GM accounts (security 2+) skip the companion limit, the cooldowns and the request
+#                                             limit (audited). Never the name, appearance or ownership checks. Default 0.
+#   Playerbot.Creator.AuditLog                1 = what the Creator does is written to playerbot_v2_creator_audit (default).
+#   Playerbot.Creator.AuditRetentionDays      audit rows older than this are deleted at start-up. 0 = keep all. 0-3650, default 180.
+#   Playerbot.Creator.Addon.Enable            1 = the ForeverBots add-on's Creator messages are answered (default).
+Playerbot.Creator.Enable = 0
+Playerbot.Creator.Player.Create = 1
+Playerbot.Creator.Player.Surname = 1
+Playerbot.Creator.Player.Rename = 1
+Playerbot.Creator.Player.Customize = 1
+Playerbot.Creator.Player.Randomize = 1
+Playerbot.Creator.MaxOwnedBots = 10
+Playerbot.Creator.CreateCooldownSeconds = 10
+Playerbot.Creator.RenameCooldownSeconds = 86400
+Playerbot.Creator.CustomizeCooldownSeconds = 60
+Playerbot.Creator.MaxRequestsPerMinute = 30
+Playerbot.Creator.CreateCost = 0
+Playerbot.Creator.RenameCost = 0
+Playerbot.Creator.SurnameCost = 0
+Playerbot.Creator.CustomizationCost = 0
+Playerbot.Creator.RandomizeCost = 0
+Playerbot.Creator.AllowHiredCustomization = 0
+Playerbot.Creator.AllowCreateInInstances = 0
+Playerbot.Creator.AllowRenameInInstances = 0
+Playerbot.Creator.GM.OverrideLimits = 0
+Playerbot.Creator.AuditLog = 1
+Playerbot.Creator.AuditRetentionDays = 180
+Playerbot.Creator.Addon.Enable = 1
 #   Scenario.DummyEntry   the creature the damage_parity scenarios hit (`.playerbot scenario run damage_parity_<class>`, finisher_sweep_<class>,
 #                         talent_audit_<class>): a creature_template entry that can be attacked and does nothing; the runner makes it level 63,
 #                         3731 armor, 2 billion health. 0 (default): the first "Training Dummy" / "Target Dummy" template without a script.
