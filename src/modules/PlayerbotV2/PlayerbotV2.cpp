@@ -687,7 +687,9 @@ void GlobalStuckRescue(Player* p, BotAI* ai)
     WorldLocation tgt;
     auto snap = Services::Snapshots().latest(key);
     if (!homebind_proven_bad &&
-        snap && snap->travel.homebind_map_id != 0)
+        // Map 0 (Eastern Kingdoms) is a real homebind map: `homebind_map_id != 0` sent every bot bound there to the faction
+        // capital instead (Tirisfal undead to Orgrimmar). Ported from the Forever fork (LatvjuAvs/TrinityCore 7c963c5303).
+        snap && (snap->travel.homebind_x != 0.f || snap->travel.homebind_y != 0.f))
     {
         tgt = WorldLocation(snap->travel.homebind_map_id,
                             snap->travel.homebind_x,
