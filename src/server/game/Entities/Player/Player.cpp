@@ -24005,10 +24005,31 @@ Pet* Player::GetPet() const
     return nullptr;
 }
 
+Pet* Player::GetLoadingPet() const
+{
+    ObjectGuid petGuid = GetPetGUID();
+    if (petGuid.IsEmpty())
+        return nullptr;
+
+    for (Unit* controlled : m_Controlled)
+        if (controlled->GetGUID() == petGuid && controlled->IsPet() && controlled->IsLoading())
+            return controlled->ToPet();
+
+    return nullptr;
+}
+
 void Player::RemovePet(Pet* pet, PetSaveMode mode, bool returnreagent)
 {
     if (!pet)
         pet = GetPet();
+
+    // A pet whose load is still in flight is not in the world, so GetPet() does not find it, but it is already linked: it
+    // holds the pet guid, sits in m_Controlled and is the stable's current pet. Treated as "no pet", the stable's current
+    // pet was cleared while the pet stayed linked. An owner who died at that moment then released it through
+    // RemoveAllControlled, which came back here with a pet that was no longer the current one (live crashes, 9 Dec:
+    // hunter bots killed while their pet was loading). Cancel that load here instead: m_removed makes its callback drop it.
+    if (!pet)
+        pet = GetLoadingPet();
 
     if (pet)
     {
@@ -24062,9 +24083,15 @@ void Player::RemovePet(Pet* pet, PetSaveMode mode, bool returnreagent)
     // only if current pet in slot
     pet->SavePetToDB(mode);
 
+    // A pet that is not the stable's current pet is still removed from the world, but the stable is left alone: whatever
+    // is current there belongs to another pet. This was an assertion, which took the whole worldserver down.
     PetStable::PetInfo const* currentPet = m_petStable->GetCurrentPet();
-    ASSERT(currentPet && currentPet->PetNumber == pet->GetCharmInfo()->GetPetNumber());
-    if (mode == PET_SAVE_NOT_IN_SLOT)
+    if (!currentPet || currentPet->PetNumber != pet->GetCharmInfo()->GetPetNumber())
+    {
+        TC_LOG_ERROR("entities.pet", "Player::RemovePet: pet number {} (entry {}) of {} is not the stable's current pet ({}), removed without changing the stable",
+            pet->GetCharmInfo()->GetPetNumber(), pet->GetEntry(), GetName(), currentPet ? currentPet->PetNumber : 0);
+    }
+    else if (mode == PET_SAVE_NOT_IN_SLOT)
         m_petStable->CurrentPetIndex.reset();
     else if (mode == PET_SAVE_AS_DELETED)
     {

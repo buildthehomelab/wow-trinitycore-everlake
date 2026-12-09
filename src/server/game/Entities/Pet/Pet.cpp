@@ -609,6 +609,16 @@ void Pet::SavePetToDB(PetSaveMode mode)
     // current/stable/not_in_slot
     if (mode != PET_SAVE_AS_DELETED)
     {
+        // Not the stable's current pet: its row is not rewritten (the stable entry to fill belongs to another pet). This was
+        // an assertion further down, which took the whole worldserver down.
+        PetStable::PetInfo const* currentPet = owner->GetPetStable()->GetCurrentPet();
+        if (!currentPet || currentPet->PetNumber != m_charmInfo->GetPetNumber())
+        {
+            TC_LOG_ERROR("entities.pet", "Pet::SavePetToDB: pet number {} (entry {}) of {} is not the stable's current pet ({}), not saved",
+                m_charmInfo->GetPetNumber(), GetEntry(), owner->GetName(), currentPet ? currentPet->PetNumber : 0);
+            return;
+        }
+
         ObjectGuid::LowType ownerLowGUID = GetOwnerGUID().GetCounter();
         trans = CharacterDatabase.BeginTransaction();
         // remove current data
@@ -620,7 +630,6 @@ void Pet::SavePetToDB(PetSaveMode mode)
         // save pet
         std::string actionBar = GenerateActionBarData();
 
-        ASSERT(owner->GetPetStable()->GetCurrentPet() && owner->GetPetStable()->GetCurrentPet()->PetNumber == m_charmInfo->GetPetNumber());
         FillPetInfo(owner->GetPetStable()->GetCurrentPet(), owner->GetTemporaryPetReactState());
 
         stmt = CharacterDatabase.GetPreparedStatement(CHAR_INS_PET);
