@@ -43,14 +43,14 @@ TEST_CASE("Pet health, armor and crit from the hunter follow the wiki's examples
     hunter.RangedCrit = 25.0f;
     hunter.MeleeCrit = 18.0f;
 
-    CHECK(HunterPetForever::MaxHealth(hunter) == Catch::Approx(200.0f));    // 100 Stamina -> 200 health
+    CHECK(HunterPetForever::MaxHealth(hunter) == Catch::Approx(250.0f));    // 100 Stamina -> 250 health (2.5 a point since 8 Dec)
     CHECK(HunterPetForever::Armor(hunter) == Catch::Approx(600.0f));        // 2,000 armor -> 600
     CHECK(HunterPetForever::Crit(hunter) == Catch::Approx(25.0f));          // 25% ranged, 18% melee -> 25%, not 43%
 
-    // the wiki's test deltas: +10 Stamina = +20 health, +100 armor = +30 armor
+    // the wiki's test deltas: +10 Stamina = +20 health (+25 since 8 Dec), +100 armor = +30 armor
     hunter.Stamina += 10.0f;
     hunter.Armor += 100.0f;
-    CHECK(HunterPetForever::MaxHealth(hunter) == Catch::Approx(220.0f));
+    CHECK(HunterPetForever::MaxHealth(hunter) == Catch::Approx(275.0f));
     CHECK(HunterPetForever::Armor(hunter) == Catch::Approx(630.0f));
 }
 

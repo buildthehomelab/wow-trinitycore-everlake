@@ -257,6 +257,8 @@ Player::Player(WorldSession* session) : Unit(true), m_sceneMgr(this)
     m_hostileReferenceCheckTimer = 0;
     m_drunkTimer = 0;
     m_skyMode = uint8(DayCycle::SkyMode::Auto);
+    m_classicLegacyResetCost = 0;
+    m_classicLegacyResetTime = 0;
     m_deathTimer = 0;
     m_deathExpireTime = 0;
 
@@ -958,7 +960,11 @@ void Player::Update(uint32 p_time)
         if (p_time >= m_petResummonDelay)
         {
             m_petResummonDelay = 0;
-            ResummonPetTemporaryUnSummonedIfAny();
+            // Logged in during a flight path: the pet waits for the landing, as when the flight starts (StartTaxiMovement).
+            if (IsInFlight())
+                ParkPetForTravel();
+            else
+                ResummonPetTemporaryUnSummonedIfAny();
             ResummonBattlePetTemporaryUnSummonedIfAny();
         }
         else
@@ -1302,12 +1308,28 @@ static Optional<Position> ResolveNearTeleportPosition(Map* map, TeleportLocation
     return std::nullopt;
 }
 
+// Classic 1.60: a world map that has a parent map (Map.db2 ParentMapID) exists only as a terrain swap shown inside that parent
+static bool IsTerrainSwapOnlyMap(MapEntry const* mapEntry)
+{
+    return mapEntry->ParentMapID >= 0 && mapEntry->InstanceType == MAP_COMMON;
+}
+
 bool Player::TeleportTo(TeleportLocation const& teleportLocation, TeleportToOptions options /*= TELE_TO_NONE*/, uint32 teleportSpellId)
 {
     if (!MapManager::IsValidMapCoord(teleportLocation.Location))
     {
         TC_LOG_ERROR("maps", "Player::TeleportTo: Invalid map ({}) or invalid coordinates ({}) given when teleporting player '{}' ({}, {}).",
             teleportLocation.Location, GetGUID().ToString(), GetName(), GetMapId(), GetPosition());
+        return false;
+    }
+
+    // A world map with a parent map (Map.db2 ParentMapID, e.g. 2980 and 2868 under Eastern Kingdoms) is a terrain swap the client
+    // only shows inside its parent; sent there as a map of its own the client crashes while loading (Discord, wook1334, 2026-12-07:
+    // .tele DalaranCityForever, map 2980).
+    if (MapEntry const* targetMap = sMapStore.LookupEntry(teleportLocation.Location.GetMapId()); targetMap && IsTerrainSwapOnlyMap(targetMap))
+    {
+        TC_LOG_ERROR("maps", "Player::TeleportTo: map {} is a terrain swap of map {}, not a map of its own; not teleporting player '{}' ({}).",
+            targetMap->ID, targetMap->ParentMapID, GetName(), GetGUID().ToString());
         return false;
     }
 
@@ -4666,6 +4688,10 @@ void Player::DeleteFromDB(ObjectGuid playerguid, uint32 accountId, bool updateRe
             trans->Append(stmt);
 
             stmt = CharacterDatabase.GetPreparedStatement(CHAR_DEL_CHARACTER_DAY_CYCLE);
+            stmt->setUInt64(0, guid);
+            trans->Append(stmt);
+
+            stmt = CharacterDatabase.GetPreparedStatement(CHAR_DEL_CHARACTER_CLASSIC_LEGACY_RESET);
             stmt->setUInt64(0, guid);
             trans->Append(stmt);
 
@@ -10334,6 +10360,7 @@ void Player::SendRespecWipeConfirm(ObjectGuid const& guid, uint32 cost, SpecRese
     switch (respecType)
     {
         case SPEC_RESET_TALENTS:
+        case SPEC_RESET_LEGACY:     // the client's reset box closes when the talent master interaction ends (CheckTalentMasterDist)
             PlayerTalkClass->GetInteractionData().StartInteraction(guid, PlayerInteractionType::TalentMaster);
             break;
         case SPEC_RESET_SPECIALIZATION:
@@ -15563,16 +15590,41 @@ void Player::PrepareGossipMenu(WorldObject* source, uint32 menuId, bool showQues
                 canTalk = false;
         }
 
-        // Classic 1.60 Legacy perk reset: class trainers of the player's class, once the Legacy system is open
-        if (IsClassicLegacyResetGossipOption(gossipMenuItem.GossipOptionID))
+        // Classic 1.60 class trainers: "I wish to unlearn my class or legacy talents." opens the unlearn window (4461). It is a plain
+        // option (the loader drops ActionMenuID on talent options), so it gets the talent reset's own check here
+        if (gossipMenuItem.ActionMenuID == 4461 && gossipMenuItem.MenuID != 4461)
         {
             Creature* creature = source->ToCreature();
-            if (!creature || !creature->CanResetTalents(this) || !GetClassicLegacyTraitConfig())
+            if (!creature || !creature->CanResetTalents(this))
                 canTalk = false;
         }
 
-        if (canTalk)
-            PlayerTalkClass->GetGossipMenu().AddMenuItem(gossipMenuItem, gossipMenuItem.MenuID, gossipMenuItem.OrderIndex);
+        // Classic 1.60 Legacy trees reset: class trainers of the player's class
+        if (IsClassicLegacyResetGossipOption(gossipMenuItem.GossipOptionID))
+        {
+            Creature* creature = source->ToCreature();
+            if (!creature || creature->GetCreatureTemplate()->trainer_class != GetClass())
+                canTalk = false;
+
+            // Everlake: our older reset option (97000000 + menu, OptionNpc None, sql/custom/world 2026_11_17_46) is retired for the live
+            // unlearn window (menu 4461, 97000001); never shown, so it cannot take its box money
+            if (gossipMenuItem.OptionNpc != GossipOptionNpc::TalentMaster)
+                canTalk = false;
+        }
+
+        if (!canTalk)
+            continue;
+
+        // the Legacy reset's gold box shows this character's price (10 gold first, 20 gold after, Player::GetNextClassicLegacyResetCost)
+        if (IsClassicLegacyResetGossipOption(gossipMenuItem.GossipOptionID))
+        {
+            GossipMenuItems legacyReset = gossipMenuItem;
+            legacyReset.BoxMoney = GetNextClassicLegacyResetCost();
+            PlayerTalkClass->GetGossipMenu().AddMenuItem(legacyReset, legacyReset.MenuID, legacyReset.OrderIndex);
+            continue;
+        }
+
+        PlayerTalkClass->GetGossipMenu().AddMenuItem(gossipMenuItem, gossipMenuItem.MenuID, gossipMenuItem.OrderIndex);
     }
 
     // Classic 1.60: the client opens trainers and vendors only through a gossip option. NPCs whose menu (vanilla data, sniffed
@@ -15690,28 +15742,9 @@ void Player::OnGossipSelect(WorldObject* source, int32 gossipOptionId, uint32 me
             else if (Pet::IsPetUntrainGossipOption(gossipOptionId))
             {
                 PlayerTalkClass->SendCloseGossip();
-                UntrainClassicPet(cost);
-            }
-            else if (IsClassicLegacyResetGossipOption(gossipOptionId))
-            {
-                PlayerTalkClass->SendCloseGossip();
-                Creature* creature = source->ToCreature();
-                if (!creature || !creature->CanResetTalents(this))
-                    return;
-
-                switch (CanResetClassicLegacyPerks())
-                {
-                    case ClassicLegacyResetResult::NothingToReset:
-                        SendDirectMessage(WorldPackets::Misc::DisplayGameError(GameError::ERR_TALENT_WIPE_ERROR).Write());
-                        break;
-                    case ClassicLegacyResetResult::TalentPointDeficit:
-                        // client string ERR_LEGACY_WIPE_ERROR_CLASS_POINTS has no GameError value in this core
-                        GetSession()->SendNotification("%s", "Unlearning your \"Talented\" legacy perk would put you at a talent point deficit. You must unlearn your class talents first.");
-                        break;
-                    default:
-                        SendRespecWipeConfirm(guid, GetNextClassicLegacyResetCost(), SPEC_RESET_CLASSIC_LEGACY_PERKS);
-                        break;
-                }
+                if (!UntrainClassicPet(cost))
+                    return;                                 // not charged
+                cost = 0;                                   // UntrainClassicPet took the box money
             }
             else if (optionSpellId)
             {
@@ -15789,6 +15822,33 @@ void Player::OnGossipSelect(WorldObject* source, int32 gossipOptionId, uint32 me
             break;
         case GossipOptionNpc::TalentMaster:
             PlayerTalkClass->SendCloseGossip();
+            // "Yes. I would like to unlearn my legacy talents.": the player said yes to the gold box (this character's price,
+            // PrepareGossipMenu); charged below with the box money, only when something was reset (ForeverCore PR #556 by D4rd0)
+            if (IsClassicLegacyResetGossipOption(gossipOptionId))
+            {
+                Creature* creature = source->ToCreature();
+                if (!creature || creature->GetCreatureTemplate()->trainer_class != GetClass())
+                    return;                                 // not charged
+
+                // Everlake: the client's own refusals, told before anything is charged
+                switch (CanResetClassicLegacyPerks())
+                {
+                    case ClassicLegacyResetResult::NothingToReset:
+                        SendDirectMessage(WorldPackets::Misc::DisplayGameError(GameError::ERR_TALENT_WIPE_ERROR).Write());
+                        return;                             // not charged
+                    case ClassicLegacyResetResult::TalentPointDeficit:
+                        // client string ERR_LEGACY_WIPE_ERROR_CLASS_POINTS has no GameError value in this core
+                        GetSession()->SendNotification("%s", "Unlearning your \"Talented\" legacy perk would put you at a talent point deficit. You must unlearn your class talents first.");
+                        return;                             // not charged
+                    default:
+                        break;
+                }
+
+                if (!ResetClassicLegacyTrees(uint32(cost)))
+                    return;                                 // not charged
+                creature->CastSpell(this, 14867 /*SPELL_UNTALENT_VISUAL_EFFECT*/, true);
+                break;
+            }
             SendRespecWipeConfirm(guid, GetNextResetTalentsCost(), SPEC_RESET_TALENTS);
             break;
         case GossipOptionNpc::Stablemaster:
@@ -18425,6 +18485,12 @@ void Player::ItemRemovedQuestCheck(uint32 entry, uint32 /*count*/)
         if (!quest || !objective || !IsQuestObjectiveCompletable(logSlot, quest, *objective))
             continue;
 
+        // A quest-bound item objective keeps its own counter (AdjustQuestObjectiveProgress skips it too): the item it counted may be
+        // used up for the quest itself (Traditions of the Bluff 97485: the incense made for "Incense created" is spread for the next
+        // objective), and that must not take the first objective back.
+        if (objective->Flags2 & QUEST_OBJECTIVE_FLAG_2_QUEST_BOUND_ITEM)
+            continue;
+
         int32 newItemCount = GetItemCount(entry, false);  // we may have more than what the status shows, so we have to iterate inventory
 
         if (newItemCount < objective->Amount)
@@ -19388,14 +19454,13 @@ SpawnTrackingState Player::GetSpawnTrackingStateByObjective(uint32 spawnTracking
 /***                   LOAD SYSTEM                     ***/
 /*********************************************************/
 
-void Player::_LoadDeclinedNames(PreparedQueryResult result)
+void Player::_LoadDeclinedNames(PreparedQueryResult /*result*/)
 {
-    if (!result)
-        return;
-
-    auto declinedNames = m_values.ModifyValue(&Player::m_playerData).ModifyValue(&UF::PlayerData::DeclinedNames, 0);
-    for (uint8 i = 0; i < MAX_DECLINED_NAME_CASES; ++i)
-        SetUpdateFieldValue(declinedNames.ModifyValue(&UF::DeclinedNames::Name, i), (*result)[i].GetString());
+    // Classic 1.60: declined names stay saved (character_declinedname) but are not put in the player's data. The 1.60 client reads
+    // that block in another layout than the retail 5 strings (its own declension packet carries a name and a surname per case, see
+    // SetPlayerDeclinedNames::Read), so a character with saved declensions crashed the client a few seconds after entering the world
+    // (ACCESS_VIOLATION in its update field reader; Cyrillic names on a Russian RealmZone, EvilPanda 2026-12-07). They go back in once
+    // that layout is read from the client.
 }
 
 void Player::_LoadArenaTeamInfo(PreparedQueryResult result)
@@ -20110,6 +20175,13 @@ bool Player::LoadFromDB(ObjectGuid guid, CharacterDatabaseQueryHolder const& hol
             guid.ToString(), mapId, GetPositionX(), GetPositionY(), GetPositionZ(), GetOrientation());
         RelocateToHomebind();
     }
+    // saved on a terrain swap map (see TeleportTo): the client would crash at every login, so the character goes home
+    else if (IsTerrainSwapOnlyMap(mapEntry))
+    {
+        TC_LOG_ERROR("entities.player.loading", "Player::LoadFromDB: Player ({}) was saved on map {}, a terrain swap of map {}. Teleport to the homebind.",
+            guid.ToString(), mapId, mapEntry->ParentMapID);
+        RelocateToHomebind();
+    }
     // Player was saved in Arena or Bg
     else if (mapEntry->IsBattlegroundOrArena())
     {
@@ -20433,13 +20505,6 @@ bool Player::LoadFromDB(ObjectGuid guid, CharacterDatabaseQueryHolder const& hol
     if (QueryResult stableSlots = CharacterDatabase.PQuery("SELECT slots FROM character_stable_slots WHERE guid = {}", GetGUID().GetCounter()))
         SetNumStableSlots(std::min<uint8>((*stableSlots)[0].GetUInt8(), MAX_CLASSIC_STABLE_SLOTS));
 
-    // Classic 1.60: last Legacy perk reset price and time (ResetClassicLegacyPerks)
-    if (QueryResult legacyReset = CharacterDatabase.PQuery("SELECT cost, time FROM character_legacy_reset WHERE guid = {}", GetGUID().GetCounter()))
-    {
-        _classicLegacyResetCost = (*legacyReset)[0].GetUInt64();
-        _classicLegacyResetTime = time_t((*legacyReset)[1].GetUInt64());
-    }
-
     // companion pet summoned at last logout, resummoned once the player is in world
     if (fields.lastSummonedBattlePet)
         m_temporaryUnsummonedBattlePet = ObjectGuid::Create<HighGuid::BattlePet>(fields.lastSummonedBattlePet);
@@ -20534,6 +20599,7 @@ bool Player::LoadFromDB(ObjectGuid guid, CharacterDatabaseQueryHolder const& hol
     _LoadCharacterBankTabSettings(holder.GetPreparedResult(PLAYER_LOGIN_QUERY_LOAD_BANK_TAB_SETTINGS));
 
     _LoadDayCycle(holder.GetPreparedResult(PLAYER_LOGIN_QUERY_LOAD_DAY_CYCLE));
+    _LoadClassicLegacyReset(holder.GetPreparedResult(PLAYER_LOGIN_QUERY_LOAD_CLASSIC_LEGACY_RESET));
 
     _LoadInventory(holder.GetPreparedResult(PLAYER_LOGIN_QUERY_LOAD_INVENTORY),
         holder.GetPreparedResult(PLAYER_LOGIN_QUERY_LOAD_ARTIFACTS),
@@ -22285,6 +22351,12 @@ void Player::_LoadDayCycle(PreparedQueryResult result)
     m_skyMode = uint8(result ? DayCycle::SkyModeFromDb((*result)[0].GetUInt8()) : DayCycle::SkyMode::Auto);
 }
 
+void Player::_LoadClassicLegacyReset(PreparedQueryResult result)
+{
+    m_classicLegacyResetCost = result ? (*result)[0].GetUInt32() : 0;
+    m_classicLegacyResetTime = result ? time_t((*result)[1].GetInt64()) : 0;
+}
+
 // Classic 1.60: Legacy Points (trait currency 4225) come from challenges ("Reach level 25 for the first time on a Warrior"), which are
 // character achievements; the official realm counts them for the whole account. Only the achievements that are a source of Legacy
 // Points are kept, so no other achievement turns account-wide. A deleted character no longer counts (its row has no account).
@@ -24007,29 +24079,37 @@ Pet* Player::GetPet() const
 
 Pet* Player::GetLoadingPet() const
 {
-    ObjectGuid petGuid = GetPetGUID();
-    if (petGuid.IsEmpty())
+    // A pending load belongs to the owner but is not in the map's object store yet.
+    ObjectGuid const guid = GetPetGUID();
+    if (!guid.IsPet())
         return nullptr;
 
     for (Unit* controlled : m_Controlled)
-        if (controlled->GetGUID() == petGuid && controlled->IsPet() && controlled->IsLoading())
-            return controlled->ToPet();
+        if (controlled->GetGUID() == guid && controlled->GetOwnerGUID() == GetGUID())
+            if (Pet* pet = controlled->ToPet(); pet && pet->IsLoading())
+                return pet;
 
     return nullptr;
 }
 
+static Pet* GetPetForCleanup(Player const& owner)
+{
+    if (Pet* pet = owner.GetPet())
+        return pet;
+
+    return owner.GetLoadingPet();
+}
+
 void Player::RemovePet(Pet* pet, PetSaveMode mode, bool returnreagent)
 {
-    if (!pet)
-        pet = GetPet();
-
     // A pet whose load is still in flight is not in the world, so GetPet() does not find it, but it is already linked: it
     // holds the pet guid, sits in m_Controlled and is the stable's current pet. Treated as "no pet", the stable's current
     // pet was cleared while the pet stayed linked. An owner who died at that moment then released it through
     // RemoveAllControlled, which came back here with a pet that was no longer the current one (live crashes, 9 Dec:
-    // hunter bots killed while their pet was loading). Cancel that load here instead: m_removed makes its callback drop it.
+    // hunter bots killed while their pet was loading). Cancel that load here instead (GetPetForCleanup falls back to
+    // GetLoadingPet): m_removed makes its callback drop it.
     if (!pet)
-        pet = GetLoadingPet();
+        pet = GetPetForCleanup(*this);
 
     if (pet)
     {
@@ -24075,10 +24155,13 @@ void Player::RemovePet(Pet* pet, PetSaveMode mode, bool returnreagent)
         return;
     }
 
-    pet->CombatStop();
+    if (!pet->IsLoading() || pet->IsInWorld())
+    {
+        pet->CombatStop();
 
-    // exit areatriggers before saving to remove auras applied by them
-    pet->ExitAllAreaTriggers();
+        // Exit area triggers before saving to remove auras applied by them.
+        pet->ExitAllAreaTriggers();
+    }
 
     // only if current pet in slot
     pet->SavePetToDB(mode);
@@ -25416,6 +25499,12 @@ bool Player::ActivateTaxiPathTo(std::vector<uint32> const& nodes, Creature* npc 
     //Checks and preparations done, DO FLIGHT
     UpdateCriteria(CriteriaType::BuyTaxi, 1);
 
+    // A form that can't ride (cat, bear, travel form, Ghost Wolf) ends when the flight starts, as it must before mounting.
+    // RestoreDisplayId(true) above only put the player's own model over it, so they flew and landed in their own shape with the
+    // form still on and its icon in the bar (RU Discord, _barselon_ 2026-12-10: tauren druid in cat form).
+    if (GetShapeshiftForm() != FORM_NONE && IsDisallowedMountForm(0, GetShapeshiftForm(), GetNativeDisplayId()))
+        RemoveAurasByType(SPELL_AURA_MOD_SHAPESHIFT);
+
     // prevent stealth flight
     //RemoveAurasWithInterruptFlags(SpellAuraInterruptFlags::Interacting);
 
@@ -25521,9 +25610,9 @@ void Player::StartTaxiMovement(uint32 mountDisplayId, uint32 path, uint32 pathNo
     // remove fake death
     RemoveAurasWithInterruptFlags(SpellAuraInterruptFlags::Interacting);
 
-    // Forever: classic dismisses the pet for the flight and Dismount() on landing resummons it; left out, the pet
-    // stays behind, falls out of visibility range and is removed with its reagent (soul shard) refunded.
-    UnsummonPetTemporaryIfAny();
+    // Classic 1.60: the pet is put away for the flight and comes back on landing (Dismount, or UpdateParkedPet on the ground). Left out, a
+    // warlock demon or hunter pet ran after the flight until it fell out of sight (player report, 10 Dec).
+    ParkPetForTravel();
 
     if (mountDisplayId)
         Mount(mountDisplayId);
@@ -26095,6 +26184,11 @@ Optional<SellResult> Player::SellItemToVendor(Item* item, uint32 amount)
 
     if (!ModifyMoney(money)) // ensure player doesn't exceed gold limit
         return SELL_ERR_CANT_SELL_ITEM;
+
+    // WoW Forever: selling a bind on equip item to a vendor collects its appearance, as binding it would (live rule). Soulbound
+    // and never-binding items were collected already; a refundable item is a refund, not a sale.
+    if (!GetSession()->IsBot() && !item->IsSoulBound() && !item->IsRefundable())
+        GetSession()->GetCollectionMgr()->AddItemAppearance(item->GetEntry(), item->GetAppearanceModId());
 
     UpdateCriteria(CriteriaType::MoneyEarnedFromSales, money);
     UpdateCriteria(CriteriaType::SellItemsToVendors, 1);
@@ -29755,6 +29849,54 @@ void Player::AutoStoreLoot(uint8 bag, uint8 slot, uint32 loot_id, LootStore cons
     Unit::ProcSkillsAndAuras(this, nullptr, PROC_FLAG_LOOTED, PROC_FLAG_NONE, PROC_SPELL_TYPE_MASK_ALL, PROC_SPELL_PHASE_NONE, PROC_HIT_NONE, nullptr, nullptr, nullptr);
 }
 
+void Player::ShareDungeonLootAppearance(LootItem const& item) const
+{
+    // WoW Forever: an Uncommon or Rare bind on pickup item looted in a dungeon gives its appearance to every eligible looter in
+    // the party, whoever takes it (live rule). Epic items and raid drops stay with the player the item binds to, and Poor or
+    // Common items are collected by the looter when looted (CollectionMgr::AddItemAppearance).
+    if (item.type != LootItemType::Item)
+        return;
+
+    Map const* map = GetMap();
+    if (!map || !map->IsDungeon() || map->IsRaid())
+        return;
+
+    ItemTemplate const* proto = sObjectMgr->GetItemTemplate(item.itemid);
+    if (!proto || proto->GetBonding() != BIND_ON_ACQUIRE)
+        return;
+
+    if (proto->GetQuality() != ITEM_QUALITY_UNCOMMON && proto->GetQuality() != ITEM_QUALITY_RARE)
+        return;
+
+    // The appearance the item's bonuses give it, as StoreNewItem gives the looted copy.
+    BonusData bonusData;
+    bonusData.Initialize(proto);
+    if (!item.BonusListIDs.empty())
+    {
+        for (int32 bonusListId : item.BonusListIDs)
+            bonusData.AddBonusList(bonusListId);
+    }
+    else
+    {
+        for (int32 bonusListId : ItemBonusMgr::GetBonusListsForItem(item.itemid, item.context))
+            bonusData.AddBonusList(bonusListId);
+        if (item.randomBonusListId)
+            bonusData.AddBonusList(item.randomBonusListId);
+    }
+
+    for (ObjectGuid const& looterGuid : item.GetAllowedLooters())
+    {
+        if (looterGuid == GetGUID())
+            continue;
+
+        Player* looter = ObjectAccessor::GetPlayer(*this, looterGuid);
+        if (!looter || !looter->GetSession() || looter->GetSession()->IsBot())
+            continue;
+
+        looter->GetSession()->GetCollectionMgr()->AddItemAppearance(item.itemid, bonusData.AppearanceModID);
+    }
+}
+
 void Player::StoreLootItem(ObjectGuid lootWorldObjectGuid, uint8 lootSlot, Loot* loot, AELootResult* aeResult/* = nullptr*/)
 {
     NotNormalLootItem* ffaItem = nullptr;
@@ -29847,6 +29989,9 @@ void Player::StoreLootItem(ObjectGuid lootWorldObjectGuid, uint8 lootSlot, Loot*
             Item* newitem = StoreNewItem(dest, item->itemid, true, item->randomBonusListId, item->GetAllowedLooters(), item->context);
             if (newitem)
                 sScriptMgr->OnPlayerLootItem(this, newitem);
+
+            if (newitem)
+                ShareDungeonLootAppearance(*item);
 
             if (newitem && (newitem->GetQuality() > ITEM_QUALITY_EPIC || (newitem->GetQuality() == ITEM_QUALITY_EPIC && newitem->GetItemLevel(this) >= MinNewsItemLevel)))
                 if (Guild* guild = GetGuild())
@@ -30507,7 +30652,8 @@ void Player::EnablePvpRules(bool dueToCombat /*= false*/)
 {
     if (!HasPvpRulesEnabled())
     {
-        if (!HasSpell(195710)) // Honorable Medallion
+        // Gladiator's Medallion (208682) is not in the 1.60.1 client data: learn it only on a build that has it
+        if (!HasSpell(195710) && sSpellMgr->GetSpellInfo(208682, DIFFICULTY_NONE)) // Honorable Medallion
             CastSpell(this, 208682, true); // Learn Gladiator's Medallion
 
         CastSpell(this, SPELL_PVP_RULES_ENABLED, true);
@@ -30630,7 +30776,7 @@ void Player::EnablePetControlsOnDismount()
 
 void Player::UnsummonPetTemporaryIfAny()
 {
-    Pet* pet = GetPet();
+    Pet* pet = GetPetForCleanup(*this);
     if (!pet)
         return;
 
@@ -30948,6 +31094,86 @@ bool Player::IsClassicDualSpecGossipOption(int32 gossipOptionId)
     return gossipOptionId >= 95000000 && gossipOptionId < 96000000;
 }
 
+// Classic 1.60 Legacy: each character fills its own Legacy trees (TraitSystem 45, trees 1187-1189) from the account's points and
+// resets them at a class trainer of its class, apart from the talent reset (Discord, players on the official realm, 8 Dec). The
+// trees carry CannotRefund in the client data, so this is the only way to take points back out. As on the official realm (issue
+// #557, ForeverCore PR #556 by D4rd0): "I wish to unlearn my class or legacy talents." opens the unlearn window (menu 4461), whose
+// second option "Yes. I would like to unlearn my legacy talents." (GossipOptionID 97000001, sql/custom/world 2026_12_11_02/03)
+// asks "Do you want to unlearn all of your legacy perks?" in a gold box with the price.
+bool Player::IsClassicLegacyResetGossipOption(int32 gossipOptionId)
+{
+    return gossipOptionId >= 97000000 && gossipOptionId < 98000000;
+}
+
+// Players on the official realm (ox1001001, 9 Dec): the first reset costs 10 gold, the second 20 gold. ESTIMATED from there, in the
+// talent reset's pattern: 10 gold more each time up to 50 gold, 10 gold less for every month without one, never under 10 gold.
+uint32 Player::GetNextClassicLegacyResetCost() const
+{
+    if (sWorld->getBoolConfig(CONFIG_NO_RESET_TALENT_COST))
+        return 0;
+
+    static constexpr uint32 FirstCost = 10 * GOLD;
+    static constexpr uint32 Step = 10 * GOLD;
+    static constexpr uint32 MaxCost = 50 * GOLD;
+
+    if (m_classicLegacyResetCost < FirstCost)
+        return FirstCost;
+
+    uint64 const months = uint64(std::max<time_t>(0, GameTime::GetGameTime() - m_classicLegacyResetTime)) / MONTH;
+    if (months > 0)
+    {
+        int64 const cost = int64(m_classicLegacyResetCost) - int64(Step * months);
+        return uint32(std::max<int64>(cost, FirstCost));
+    }
+
+    return std::min(m_classicLegacyResetCost + Step, MaxCost);
+}
+
+// Takes back every point spent in the Legacy trees (ranks granted for free stay) and records the price paid.
+// Returns false, and nothing is charged, when the character has no Legacy trees or nothing spent in them.
+bool Player::ResetClassicLegacyTrees(uint32 cost)
+{
+    UF::TraitConfig const* legacyConfig = GetClassicLegacyTraitConfig();
+    if (!legacyConfig)
+        return false;
+
+    WorldPackets::Traits::TraitConfig newConfig(*legacyConfig);
+    bool hasSpentPoints = false;
+    for (WorldPackets::Traits::TraitEntry& entry : newConfig.Entries)
+    {
+        if (entry.Rank > 0)
+            hasSpentPoints = true;
+        entry.Rank = 0;
+    }
+    if (!hasSpentPoints)
+        return false;
+
+    std::erase_if(newConfig.Entries, [](WorldPackets::Traits::TraitEntry const& entry) { return entry.Rank == 0 && entry.GrantedRanks == 0 && entry.BonusRanks == 0; });
+
+    TraitMgr::LearnResult const result = TraitMgr::ValidateConfig(newConfig, this, false, true);
+    if (result != TraitMgr::LearnResult::Ok)
+    {
+        TC_LOG_ERROR("entities.player", "Player {} Legacy trees reset: config {} not valid after the reset (LearnResult {})", GetName(), newConfig.ID,
+            AsUnderlyingType(result));
+        return false;
+    }
+
+    UpdateTraitConfig(std::move(newConfig), 0, false);
+
+    if (cost > 0)   // a free reset (NoResetTalentsCost) keeps the price where it was, as for class talents
+        m_classicLegacyResetCost = cost;
+    m_classicLegacyResetTime = GameTime::GetGameTime();
+    UpdateCriteria(CriteriaType::MoneySpentOnRespecs, cost);
+    UpdateCriteria(CriteriaType::TotalRespecs, 1);
+
+    CharacterDatabasePreparedStatement* stmt = CharacterDatabase.GetPreparedStatement(CHAR_REP_CHARACTER_CLASSIC_LEGACY_RESET);
+    stmt->setUInt64(0, GetGUID().GetCounter());
+    stmt->setUInt32(1, m_classicLegacyResetCost);
+    stmt->setInt64(2, int64(m_classicLegacyResetTime));
+    CharacterDatabase.Execute(stmt);
+    return true;
+}
+
 // Classic 1.60 pet trainers: "I wish to untrain my pet." removes the spells pet trainers taught the current pet, which gives back
 // its training points. The gossip box asks first and shows the price; nothing is charged when there is nothing to untrain.
 bool Player::UntrainClassicPet(int64 cost)
@@ -30965,15 +31191,7 @@ bool Player::UntrainClassicPet(int64 cost)
     return true;
 }
 
-// Classic 1.60 Legacy perks are unlearned at a class trainer (the Legacy trees are CannotRefund, so the Legacy window cannot take
-// points back): forever-bugs #503, "Legacy Point talent respec starts at 10g for first respec", rising with each reset. Gossip
-// options 97000000 + menu (sql/custom/world 2026_11_17_46); the client asks with CONFIRM_TALENT_WIPE_5 and confirms with
-// CMSG_CONFIRM_RESPEC_WIPE type 4 (WorldSession::HandleConfirmRespecWipeOpcode).
-bool Player::IsClassicLegacyResetGossipOption(int32 gossipOptionId)
-{
-    return gossipOptionId >= 97000000 && gossipOptionId < 98000000;
-}
-
+// Classic 1.60 Legacy: the Legacy trees config of this character, if it has one
 UF::TraitConfig const* Player::GetClassicLegacyTraitConfig() const
 {
     static constexpr int32 LegacyTraitSystemID = 45;
@@ -30983,27 +31201,7 @@ UF::TraitConfig const* Player::GetClassicLegacyTraitConfig() const
     }).second;
 }
 
-// Live charges 10 gold for the first reset and more for each one after; Blizzard has not published the steps. Until a live number
-// is known this follows the class talent reset (GetNextResetTalentsCost) from 10 gold: +5 gold a reset up to 50 gold, and 5 gold
-// less for every month without one, down to 10 gold.
-uint64 Player::GetNextClassicLegacyResetCost() const
-{
-    if (sWorld->getBoolConfig(CONFIG_NO_RESET_TALENT_COST))
-        return 0;
-
-    static constexpr uint64 FirstCost = 10 * GOLD;
-    static constexpr uint64 Step = 5 * GOLD;
-    static constexpr uint64 MaxCost = 50 * GOLD;
-    if (_classicLegacyResetCost < FirstCost)
-        return FirstCost;
-
-    uint64 months = uint64(std::max<time_t>(0, GameTime::GetGameTime() - _classicLegacyResetTime)) / MONTH;
-    if (months > 0)
-        return _classicLegacyResetCost > FirstCost + Step * months ? _classicLegacyResetCost - Step * months : FirstCost;
-
-    return std::min(_classicLegacyResetCost + Step, MaxCost);
-}
-
+// Everlake: why the client would refuse a Legacy reset (nothing spent, or Talented's class points still spent)
 Player::ClassicLegacyResetResult Player::CanResetClassicLegacyPerks() const
 {
     UF::TraitConfig const* legacyConfig = GetClassicLegacyTraitConfig();
@@ -31026,32 +31224,6 @@ Player::ClassicLegacyResetResult Player::CanResetClassicLegacyPerks() const
     }
 
     return ClassicLegacyResetResult::Ok;
-}
-
-bool Player::ResetClassicLegacyPerks(uint64 cost)
-{
-    if (CanResetClassicLegacyPerks() != ClassicLegacyResetResult::Ok || !HasEnoughMoney(cost))
-        return false;
-
-    UF::TraitConfig const* legacyConfig = GetClassicLegacyTraitConfig();
-    WorldPackets::Traits::TraitConfig newConfig(*legacyConfig);
-    // bought ranks go, ranks the game grants stay
-    std::erase_if(newConfig.Entries, [](WorldPackets::Traits::TraitEntry const& entry) { return !entry.GrantedRanks; });
-    for (WorldPackets::Traits::TraitEntry& entry : newConfig.Entries)
-        entry.Rank = 0;
-
-    UpdateTraitConfig(std::move(newConfig), 0, false);
-
-    ModifyMoney(-int64(cost));
-    if (cost > 0)   // a free reset (NoResetTalentsCost) keeps the price where it was, as for class talents
-        _classicLegacyResetCost = cost;
-    _classicLegacyResetTime = GameTime::GetGameTime();
-    CharacterDatabase.PExecute("REPLACE INTO character_legacy_reset (guid, cost, time) VALUES ({}, {}, {})",
-        GetGUID().GetCounter(), _classicLegacyResetCost, uint64(_classicLegacyResetTime));
-
-    UpdateCriteria(CriteriaType::MoneySpentOnRespecs, cost);
-    UpdateCriteria(CriteriaType::TotalRespecs, 1);
-    return true;
 }
 
 bool Player::PurchaseClassicDualSpec()

@@ -767,7 +767,7 @@ void Tick(uint32 now)
 
 void BuildState(Player* bot, BotAI* ai, BotSnapshot& snap)
 {
-    FishingState& out = snap.fishing;
+    FishingTripState& out = snap.fishing_trip;
     out.reset();
     if (!bot || !bot->IsInWorld() || !ai)
         return;

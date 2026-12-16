@@ -32,10 +32,20 @@
 //   stops Auto Shot (no ammo, wrong or no ranged weapon, a dead or friendly target). The reason is told once, not every update: the
 //   server used to repeat the error to the client every half second while the toggle stayed on.
 // - A shot that came due but could not start falls onto the hidden half-second retry checks (RetryMs below).
+// Wands (Shoot, spell 5019) wait for the same half-second wind-up: WoW Forever beta notes of 16 Oct 2026, "Wands now require you to stand
+// still for 0.5 seconds before shooting, matching early versions of World of Warcraft" (next to the same line for Auto Shot). Moving still
+// ends a wand's Shoot as before, so its wind-up runs from turning Shoot on.
 namespace ClassicAutoShot
 {
     constexpr uint32_t SpellId = 75;
+    constexpr uint32_t WandShootSpellId = 5019;
     constexpr uint32_t WindupMs = 500;
+
+    // the repeating ranged attacks that wait for the wind-up
+    inline bool HasWindup(uint32_t spellId)
+    {
+        return spellId == SpellId || spellId == WandShootSpellId;
+    }
 
     // Ranged haste shortens the wind-up as it shortens the swing: 0.5 sec / 1.10 with a 10% quiver (wowsims/forever
     // RangedSwingWindup / swing speed; the forever-hunter wiki's Shot Mechanics page). attackSpeedPct is the unit's ranged attack time

@@ -60,6 +60,7 @@ struct ItemLimitCategoryEntry;
 struct ItemSetEffect;
 struct ItemTemplate;
 struct Loot;
+struct LootItem;
 struct Mail;
 struct MapEntry;
 struct PvpTalentEntry;
@@ -252,7 +253,7 @@ enum SpecResetType
     SPEC_RESET_SPECIALIZATION = 1,
     SPEC_RESET_GLYPHS = 2,
     SPEC_RESET_PET_TALENTS = 3,
-    SPEC_RESET_CLASSIC_LEGACY_PERKS = 4     // Classic 1.60: client popup CONFIRM_TALENT_WIPE_5 "unlearn all of your legacy perks?"
+    SPEC_RESET_LEGACY = 4                   // Classic 1.60 client: Enum.RespecType.Legacy, the Legacy trees reset at class trainers
 };
 
 // Spell modifier (used for modify other spells)
@@ -1038,6 +1039,7 @@ enum PlayerLoginQueryIndex
     PLAYER_LOGIN_QUERY_LOAD_BANK_TAB_SETTINGS,
     PLAYER_LOGIN_QUERY_LOAD_DAY_CYCLE,
     PLAYER_LOGIN_QUERY_LOAD_ACCOUNT_LEGACY_ACHIEVEMENTS,
+    PLAYER_LOGIN_QUERY_LOAD_CLASSIC_LEGACY_RESET,
     MAX_PLAYER_LOGIN_QUERY
 };
 
@@ -1647,6 +1649,7 @@ class TC_GAME_API Player final : public Unit, public GridObject<Player>
         void AutoStoreLoot(uint8 bag, uint8 slot, uint32 loot_id, LootStore const& store, ItemContext context = ItemContext::NONE, bool broadcast = false, bool pushed = false, bool createdByPlayer = false);
         void AutoStoreLoot(uint32 loot_id, LootStore const& store, ItemContext context = ItemContext::NONE, bool broadcast = false, bool pushed = false, bool createdByPlayer = false) { AutoStoreLoot(NULL_BAG, NULL_SLOT, loot_id, store, context, broadcast, pushed, createdByPlayer); }
         void StoreLootItem(ObjectGuid lootWorldObjectGuid, uint8 lootSlot, Loot* loot, AELootResult* aeResult = nullptr);
+        void ShareDungeonLootAppearance(LootItem const& item) const;
 
         InventoryResult CanTakeMoreSimilarItems(uint32 entry, uint32 count, Item* pItem, uint32* no_space_count = nullptr, uint32* offendingItemId = nullptr) const;
         InventoryResult CanStoreItem(uint8 bag, uint8 slot, ItemPosCountVec& dest, uint32 entry, uint32 count, Item* pItem = nullptr, bool swap = false, uint32* no_space_count = nullptr) const;
@@ -2103,13 +2106,13 @@ class TC_GAME_API Player final : public Unit, public GridObject<Player>
         bool PurchaseClassicDualSpec();
         bool UntrainClassicPet(int64 cost);
         static bool IsClassicDualSpecGossipOption(int32 gossipOptionId);
-        // Classic 1.60 Legacy perk reset at class trainers (gossip options 97000000 + menu)
+        // Classic 1.60 Legacy trees reset at class trainers (menu 4461, GossipOptionID 97000001)
         static bool IsClassicLegacyResetGossipOption(int32 gossipOptionId);
+        uint32 GetNextClassicLegacyResetCost() const;
+        bool ResetClassicLegacyTrees(uint32 cost);
         UF::TraitConfig const* GetClassicLegacyTraitConfig() const;
-        uint64 GetNextClassicLegacyResetCost() const;
         enum class ClassicLegacyResetResult : uint8 { Ok, NothingToReset, TalentPointDeficit };
         ClassicLegacyResetResult CanResetClassicLegacyPerks() const;
-        bool ResetClassicLegacyPerks(uint64 cost);
         TalentLearnResult LearnTalent(uint32 talentId, int32* spellOnCooldown);
         bool AddTalent(TalentEntry const* talent, uint8 spec, bool learning);
         bool HasTalent(uint32 spell_id, uint8 spec) const;
@@ -3352,6 +3355,7 @@ class TC_GAME_API Player final : public Unit, public GridObject<Player>
         void _LoadPlayerData(PreparedQueryResult elementsResult, PreparedQueryResult flagsResult);
         void _LoadCharacterBankTabSettings(PreparedQueryResult result);
         void _LoadDayCycle(PreparedQueryResult result);
+        void _LoadClassicLegacyReset(PreparedQueryResult result);
         void _LoadAccountLegacyAchievements(PreparedQueryResult result);
         // the Legacy Points challenges the account's characters have done, as read at login
         std::unordered_map<uint32, AccountLegacyAchievement> m_accountLegacyAchievements;
@@ -3458,8 +3462,6 @@ class TC_GAME_API Player final : public Unit, public GridObject<Player>
         uint32 m_baseHealthRegen;
         int32 m_spellPenetrationItemMod;
         std::array<int32, 140 - 83> m_classicItemMods = { };   // ItemModType 83 .. 139 (ITEM_MOD_CLASSIC_*), from equipped items
-        uint64 _classicLegacyResetCost = 0;                          // last Legacy perk reset price (character_legacy_reset)
-        time_t _classicLegacyResetTime = 0;                          // when it was paid
         int32 m_classicBlockValueBonus = 0;                    // ITEM_MOD_BLOCK_VALUE of equipped items
         float m_classicItemArmor = 0.0f;                        // armor of equipped items (base and ITEM_MOD_EXTRA_ARMOR), part of UNIT_MOD_ARMOR TOTAL_VALUE
         int32 m_classicSpellHealingDone = 0;                   // ITEM_MOD_SPELL_HEALING_DONE of equipped items and enchantments
@@ -3498,6 +3500,8 @@ class TC_GAME_API Player final : public Unit, public GridObject<Player>
         uint32 m_drunkTimer;
         uint32 m_weaponChangeTimer;
         uint8 m_skyMode;                    // DayCycle::SkyMode
+        uint32 m_classicLegacyResetCost;    // Classic 1.60: price of the last Legacy trees reset (0 = never reset)
+        time_t m_classicLegacyResetTime;
 
         uint32 m_zoneUpdateId;
         uint32 m_areaUpdateId;

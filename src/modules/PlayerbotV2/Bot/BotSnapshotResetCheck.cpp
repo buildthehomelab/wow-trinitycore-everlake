@@ -59,6 +59,7 @@ void FillEverything(BotSnapshot& s)
     s.auction.buyable_listings.push_back({});
     s.auction.buyable_commodities.push_back({});
     s.auction.at_house_id = 7;
+    s.auction.upgrade_listings.push_back({});
 
     s.combat.victim = s.guid;
     s.combat.attackers.push_back({});
@@ -130,7 +131,7 @@ void FillEverything(BotSnapshot& s)
     s.world_boss.valid = true;
     s.outdoor_elite.valid = true;
     s.outdoor_elite.dodge = true;
-    s.fishing.valid = true;
+    s.fishing_trip.valid = true;
 
     s.gossip.gossip_npc = s.guid;
     s.gossip.gossip_options.push_back({});
@@ -182,6 +183,8 @@ void FillEverything(BotSnapshot& s)
 
     s.archetype.archetype_id = 1;
     s.craft_orders.want_spell_id = 1;
+    s.fishing.cast_spell = 7620;
+    s.fishing.water = true;
 }
 
 #define PB_RESET_CHECK(cond, what)                                              \
@@ -233,6 +236,7 @@ bool VerifyResetClearsAll()
     PB_RESET_CHECK(s.auction.buyable_listings.empty(), "auction.buyable_listings");
     PB_RESET_CHECK(s.auction.buyable_commodities.empty(), "auction.buyable_commodities");
     PB_RESET_CHECK(s.auction.at_house_id == 0, "auction.at_house_id");
+    PB_RESET_CHECK(s.auction.upgrade_listings.empty(), "auction.upgrade_listings");
 
     PB_RESET_CHECK(s.combat.victim == ObjectGuid::Empty, "combat.victim");
     PB_RESET_CHECK(s.combat.attackers.empty(), "combat.attackers");
@@ -292,7 +296,7 @@ bool VerifyResetClearsAll()
     PB_RESET_CHECK(!s.world_boss.valid, "world_boss.valid");
     PB_RESET_CHECK(!s.outdoor_elite.valid, "outdoor_elite.valid");
     PB_RESET_CHECK(!s.outdoor_elite.dodge, "outdoor_elite.dodge");
-    PB_RESET_CHECK(!s.fishing.valid, "fishing.valid");
+    PB_RESET_CHECK(!s.fishing_trip.valid, "fishing_trip.valid");
     PB_RESET_CHECK(s.quest_log.quests_index.empty(), "quest_log.quests_index");
     PB_RESET_CHECK(s.quest_log.current_objective.credit_alias_entries.empty(),
                    "quest_log.current_objective.credit_alias_entries");
@@ -349,6 +353,7 @@ bool VerifyResetClearsAll()
 
     PB_RESET_CHECK(s.archetype.archetype_id == 0, "archetype");
     PB_RESET_CHECK(s.craft_orders.want_spell_id == 0, "craft_orders");
+    PB_RESET_CHECK(s.fishing.cast_spell == 0 && !s.fishing.water, "fishing");
 
     TC_LOG_INFO("server.loading",
         "[PlayerbotV2] BotSnapshot::reset_for_reuse() completeness check passed.");

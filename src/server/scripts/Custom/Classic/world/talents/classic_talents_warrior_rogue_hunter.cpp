@@ -31,6 +31,7 @@
 #include "ObjectAccessor.h"
 #include "ObjectMgr.h"
 #include "Log.h"
+#include "MotionMaster.h"
 #include "Pet.h"
 #include "Player.h"
 #include "Random.h"
@@ -2164,6 +2165,11 @@ struct classic_npc_hun_summoned_hawk : public ScriptedAI
         {
             if (next != victim)
                 AttackStart(next); // melee swings run in Creature::Update
+            // The summon lands already attacking (AfterCast of the summon spell), but CreatureAI::JustAppeared then clears the motion
+            // and makes it follow the hunter, because a player's guardian has no threat list and so counts as not engaged. The hawk
+            // kept its victim and swung only while that enemy stood next to it (Karrz's ForeverCore 0.1.42, row 590, dev probe 12-11).
+            else if (!me->HasUnitState(UNIT_STATE_LOST_CONTROL) && me->GetMotionMaster()->GetCurrentMovementGeneratorType() != CHASE_MOTION_TYPE)
+                me->GetMotionMaster()->MoveChase(victim);
         }
         else if (victim || me->IsEngaged())
             EnterEvadeMode(EvadeReason::NoHostiles); // follows the hunter again
@@ -2263,7 +2269,6 @@ class classic_spell_hun_dismiss_pet_hawks : public SpellScript
 ######*/
 
 // 1223755 - Focused Fire (hunter): "Increases all damage you and your pet deal by $s1% while your pet is active."
-// (Rogue Quietus is gone: build 70755 notes "Quietus has been removed", and its spell 1310728 is now the talent Quick Getaway.)
 class classic_unit_talent_damage_mods : public UnitScript
 {
 public:
@@ -2722,7 +2727,7 @@ void AddSC_classic_talents_warrior_rogue_hunter()
     RegisterSpellScript(classic_spell_hun_lone_wolf);
     RegisterSpellScript(classic_spell_talent_ability_proc_chance);
 
-    // Focused Fire, Quietus
+    // Focused Fire
     new classic_unit_talent_damage_mods();
     new classic_warrior_talent_data_log();
     new classic_talent_coverage_log();

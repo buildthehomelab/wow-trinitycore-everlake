@@ -34,7 +34,8 @@
 // Not inherited here: crit (wowsims notes that in game a demon still has its own crit, EV-0081), resistances, haste and mana.
 namespace WarlockPetForever
 {
-    constexpr float HealthPerStamina = 2.0f;
+    // 2 per Stamina, raised by 25% in Blizzard's hotfix of 8 December 2026 ("All Pet Health Scaling increased by 25%."): 2.5
+    constexpr float HealthPerStamina = 2.5f;
     constexpr float ArmorShare = 0.35f;
     constexpr float SpellDamageShare = 0.10f;
     constexpr float AttackPowerShare = 0.17f;

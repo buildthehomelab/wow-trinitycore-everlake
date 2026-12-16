@@ -34,6 +34,15 @@ namespace MMAP
 
     typedef std::unordered_map<uint32, std::unique_ptr<MMapData>> MMapDataSet;
 
+    // A box of the navmesh that no one walks: every ground polygon whose corners all lie inside it is closed when its tile loads (its
+    // flags cleared, so no query filter passes it: no path, no nearest-polygon answer). For a layer the mesh generator built where the
+    // world has none, such as the terrain grid under a building's floor model that a gap in that model joins to the floor (Shadowfang
+    // Keep, under Rethilgore's room). The mmap files stay as they are: the boxes come from the world database (mmap_closed_area).
+    struct NavClosedArea
+    {
+        float MinX, MaxX, MinY, MaxY, MinZ, MaxZ;
+    };
+
     enum class LoadResult : uint8
     {
         Success,
@@ -83,6 +92,12 @@ namespace MMAP
             static constexpr int32 MAX_QUERY_NODES = 65535;
             void SetWorldQueryNodes(int32 worldNodes);
             int32 GetWorldQueryNodes() const { return worldQueryNodes; }
+            // The closed boxes by terrain map id, set once at startup before any tile loads (World::SetInitialWorldSettings).
+            void SetClosedAreasThreadUnsafe(std::unordered_map<uint32, std::vector<NavClosedArea>> areas) { closedAreas = std::move(areas); }
+            std::vector<NavClosedArea> const* GetClosedAreas(uint32 terrainMapId) const;
+            // Closes the ground polygons of a just added tile that lie in a closed box of its map (see NavClosedArea). The caller holds
+            // the tile change lock, as for the addTile before it. Returns how many it closed.
+            std::size_t CloseAreasInTile(dtNavMesh& navMesh, dtTileRef tileRef, uint32 terrainMapId) const;
 
         private:
             LoadResult loadMapData(std::string_view basePath, uint32 mapId, uint32 instanceId);
@@ -94,6 +109,7 @@ namespace MMAP
 
             std::unordered_map<uint32, uint32> parentMapData;
             int32 worldQueryNodes = 32768;
+            std::unordered_map<uint32, std::vector<NavClosedArea>> closedAreas;   // read only after startup
     };
 
     // While one of these is alive on a thread, GetNavMeshQuery called on that thread returns a dtNavMeshQuery that belongs to

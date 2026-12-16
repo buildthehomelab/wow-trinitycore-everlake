@@ -84,22 +84,27 @@ void WorldSession::HandleConfirmRespecWipeOpcode(WorldPackets::Talent::ConfirmRe
         return;
     }
 
-    // Classic 1.60 Legacy perk reset (Player::ResetClassicLegacyPerks)
-    if (confirmRespecWipe.RespecType == SPEC_RESET_CLASSIC_LEGACY_PERKS)
+    // Classic 1.60: the Legacy trees reset (Player::ResetClassicLegacyTrees), at a class trainer of the player's class
+    if (confirmRespecWipe.RespecType == SPEC_RESET_LEGACY)
     {
-        if (!unit->CanResetTalents(_player))
+        if (unit->GetCreatureTemplate()->trainer_class != _player->GetClass())
             return;
 
-        uint64 legacyCost = _player->GetNextClassicLegacyResetCost();
-        if (!_player->HasEnoughMoney(legacyCost))
-            return; // the client shows the error itself
+        // Everlake: nothing spent, or Talented's class points still spent (the client refuses those itself)
+        if (_player->CanResetClassicLegacyPerks() != Player::ClassicLegacyResetResult::Ok)
+            return;
 
-        if (!_player->ResetClassicLegacyPerks(legacyCost))
+        uint32 const cost = _player->GetNextClassicLegacyResetCost();
+        if (!_player->HasEnoughMoney(uint64(cost)))
+            return; // silently return, client should display the error by itself
+
+        if (!_player->ResetClassicLegacyTrees(cost))
         {
-            _player->SendRespecWipeConfirm(ObjectGuid::Empty, 0, SPEC_RESET_CLASSIC_LEGACY_PERKS);
+            _player->SendRespecWipeConfirm(ObjectGuid::Empty, 0, SPEC_RESET_LEGACY);
             return;
         }
 
+        _player->ModifyMoney(-int64(cost));
         unit->CastSpell(_player, 14867 /*SPELL_UNTALENT_VISUAL_EFFECT*/, true);
         return;
     }
