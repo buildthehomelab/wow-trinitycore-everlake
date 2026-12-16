@@ -875,7 +875,7 @@ bool MaintainAutoEquipUpgrades(BotSnapshotView const& s, BotAI& ai,
         if (dst == EQUIPMENT_SLOT_MAINHAND &&
             (((te.tool_in_hand || te.tool_guid != 0) && int32_t(te.linger_until_ms - s.published_at_ms()) > 0) ||
              ai.station_prop_out(s.published_at_ms()))) continue;
-        if (s.raw().fishing.pole_out && (dst == EQUIPMENT_SLOT_MAINHAND || dst == EQUIPMENT_SLOT_OFFHAND)) continue;   // fishing (Bot/World/FishingTactics.h)
+        if (s.raw().fishing_trip.pole_out && (dst == EQUIPMENT_SLOT_MAINHAND || dst == EQUIPMENT_SLOT_OFFHAND)) continue;   // fishing (Bot/World/FishingTactics.h)
         if (it.item_level == 0)    continue;
         if (it.quality == 0)       continue;
         // Per-entry retry throttle (shared with idle:equip_upgrade). When the

@@ -770,18 +770,6 @@ BotCharacterFactory::Result BotCharacterFactory::Create(
     std::string const&   requestedSurname,
     CreateOptions const& options)
 {
-    return Create(ownerSession, name, race, charClass, gender, surname, CreateOptions{});
-}
-
-BotCharacterFactory::Result BotCharacterFactory::Create(
-    WorldSession*        ownerSession,
-    std::string const&   name,
-    uint8                race,
-    uint8                charClass,
-    uint8                gender,
-    std::string const&   surname,
-    CreateOptions const& options)
-{
     if (!IsRacePlayable(race))
         return {false, fmt::format("race {} is not playable", race), {}};
 
@@ -822,16 +810,6 @@ BotCharacterFactory::Result BotCharacterFactory::Create(
         ? requestedSurname : Fleet::BotNamePool::AcquireSurname(normalized, race, gender);
     if (surname.empty())
         return {false, "no available full name (local characters or player reservations)", {}};
-
-    // An appearance the caller chose is checked before any account slot is taken, so a refused value leaves nothing behind.
-    std::vector<std::pair<uint32, uint32>> chosenCustomizations;
-    bool const customizationChosen = std::ranges::any_of(options.customization, [](uint32 v) { return v != 0; });
-    if (customizationChosen)
-    {
-        std::string error;
-        if (!PickCustomizations(race, gender, charClass, options.customization, nameLocale, chosenCustomizations, error))
-            return {false, error, {}};
-    }
 
     // An appearance the caller chose is checked before any account slot is taken, so a refused value leaves nothing behind.
     std::vector<std::pair<uint32, uint32>> chosenCustomizations;
