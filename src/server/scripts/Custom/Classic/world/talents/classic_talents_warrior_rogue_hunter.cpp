@@ -31,6 +31,7 @@
 #include "ObjectAccessor.h"
 #include "ObjectMgr.h"
 #include "Log.h"
+#include "MotionMaster.h"
 #include "Pet.h"
 #include "Player.h"
 #include "Random.h"

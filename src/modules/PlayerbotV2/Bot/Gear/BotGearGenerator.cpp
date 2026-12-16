@@ -1305,7 +1305,6 @@ std::vector<GearItem> GenerateGearFor(GearGenerationContext const& ctx)
                 if (slot == EQUIPMENT_SLOT_TRINKET1) picked_trinket1 = live;
                 if (slot == EQUIPMENT_SLOT_MAINHAND) picked_mainhand = live;
                 ++live_slots;
-                ++slot_idx;
                 continue;
             }
         }
