@@ -15,13 +15,15 @@
  * with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-// Everlake: timed world buffs (Classic.WorldBuffs.*). Everlake does not offer the raid head turn-ins, so Rallying Cry of the
-// Dragonslayer (Onyxia's head) and Spirit of Zandalar (Hakkar's heart) go out on a random timer instead, the way Evermore's
-// mod-world-buff-bots (Rockhopper1776) does it. Each cycle a made-up player "turns in" Onyxia's head in Stormwind and in
-// Orgrimmar at the same moment, and Spirit of Zandalar follows in Stranglethorn Vale. A heads-up goes out first, naming the
-// realm time the buff drops. Rend's head (Warchief's Blessing, Might of Stormwind) is left to players: Upper Blackrock Spire
-// is a dungeon and stays open. The timing is Trinity::WorldBuffs::Cycle (WorldBuffCycle.h); it is not saved, so a restart
-// rolls a new first cycle. Buff lengths are the client's: 2 hours each.
+// Everlake: timed world buffs (Classic.WorldBuffs.*), the way Evermore's mod-world-buff-bots (Rockhopper1776) does it. Every
+// world buff a head or heart turn-in gives goes out on a random timer, to everyone standing in any of the six capitals
+// (Stormwind, Ironforge, Darnassus, Orgrimmar, Undercity, Thunder Bluff), each faction its own spell where there are two.
+// Each cycle a made-up player "turns in" Onyxia's head (Rallying Cry of the Dragonslayer), then Rend's head (Might of
+// Stormwind for the Alliance, Warchief's Blessing for the Horde), then Hakkar's heart (Spirit of Zandalar). A heads-up goes
+// out first, naming the realm time the buff drops. Real turn-ins still work as before. Since live's 9 December hotfix the
+// head buffs reach players in the capitals only (classic_spell_capital_world_buff), so the capitals are where everyone
+// gathers. The timing is Trinity::WorldBuffs::Cycle (WorldBuffCycle.h); it is not saved, so a restart rolls a new first
+// cycle. Buff lengths are the client's: 2 hours each.
 
 #include "ScriptMgr.h"
 #include "Config.h"
@@ -44,10 +46,24 @@ namespace
 
     constexpr uint32 SpellRallyingCryOfTheDragonslayer = 22888;
     constexpr uint32 SpellSpiritOfZandalar = 24425;
+    constexpr uint32 SpellWarchiefsBlessing = 16609;
+    constexpr uint32 SpellMightOfStormwind = 460939;
 
-    constexpr uint32 ZoneStranglethornVale = 33;
-    constexpr uint32 ZoneStormwindCity = 1519;
-    constexpr uint32 ZoneOrgrimmar = 1637;
+    bool IsCapitalZone(uint32 zoneId)
+    {
+        switch (zoneId)
+        {
+            case 1519:  // Stormwind City
+            case 1537:  // Ironforge
+            case 1657:  // Darnassus
+            case 1637:  // Orgrimmar
+            case 1497:  // Undercity
+            case 1638:  // Thunder Bluff
+                return true;
+            default:
+                return false;
+        }
+    }
 
     enum class BuffTeam
     {
@@ -61,32 +77,40 @@ namespace
         char const* ConfigKey;      // Classic.WorldBuffs.<key>.Enable
         char const* Name;
         uint32 SpellId;
-        uint32 ZoneId;
         BuffTeam Team;              // who hears about it and who gets it
         char const* Warning;        // {player}, {buff}, {time}, {duration}
         char const* Announcement;   // {player}, {buff}
     };
 
-    // Cycle indexes: both heads at the cycle's start, Zandalar Classic.WorldBuffs.Zandalar.OffsetMinutes later
+    // Cycle indexes: Onyxia's head at the cycle's start, Rend's head Classic.WorldBuffs.Rend.OffsetMinutes later and Zandalar
+    // Classic.WorldBuffs.Zandalar.OffsetMinutes later
     enum WorldBuffIndex : std::size_t
     {
-        BUFF_RALLYING_CRY_STORMWIND,
-        BUFF_RALLYING_CRY_ORGRIMMAR,
+        BUFF_RALLYING_CRY_ALLIANCE,
+        BUFF_RALLYING_CRY_HORDE,
+        BUFF_MIGHT_OF_STORMWIND,
+        BUFF_WARCHIEFS_BLESSING,
         BUFF_SPIRIT_OF_ZANDALAR,
         MAX_WORLD_BUFFS
     };
 
     std::array<WorldBuff, MAX_WORLD_BUFFS> constexpr WorldBuffs =
     { {
-        { "RallyingCry", "Rallying Cry of the Dragonslayer", SpellRallyingCryOfTheDragonslayer, ZoneStormwindCity, BuffTeam::Alliance,
-            "{player} is carrying the head of Onyxia to Stormwind. {buff} drops at {time} realm time, in {duration}!",
-            "{player} has returned the head of Onyxia! {buff} echoes through Stormwind." },
-        { "RallyingCry", "Rallying Cry of the Dragonslayer", SpellRallyingCryOfTheDragonslayer, ZoneOrgrimmar, BuffTeam::Horde,
-            "{player} is carrying the head of Onyxia to Orgrimmar. {buff} drops at {time} realm time, in {duration}!",
-            "{player} has returned the head of Onyxia! {buff} echoes through Orgrimmar." },
-        { "Zandalar", "Spirit of Zandalar", SpellSpiritOfZandalar, ZoneStranglethornVale, BuffTeam::Both,
-            "{player} is carrying the Heart of Hakkar to Yojamba Isle. {buff} drops at {time} realm time, in {duration}!",
-            "{player} has returned the Heart of Hakkar! {buff} fills Stranglethorn Vale." },
+        { "RallyingCry", "Rallying Cry of the Dragonslayer", SpellRallyingCryOfTheDragonslayer, BuffTeam::Alliance,
+            "{player} is carrying the head of Onyxia to Stormwind. {buff} reaches every capital at {time} realm time, in {duration}!",
+            "{player} has returned the head of Onyxia! {buff} echoes through every capital." },
+        { "RallyingCry", "Rallying Cry of the Dragonslayer", SpellRallyingCryOfTheDragonslayer, BuffTeam::Horde,
+            "{player} is carrying the head of Onyxia to Orgrimmar. {buff} reaches every capital at {time} realm time, in {duration}!",
+            "{player} has returned the head of Onyxia! {buff} echoes through every capital." },
+        { "Rend", "Might of Stormwind", SpellMightOfStormwind, BuffTeam::Alliance,
+            "{player} is carrying the head of Rend Blackhand to Stormwind. {buff} reaches every capital at {time} realm time, in {duration}!",
+            "{player} has brought down Rend Blackhand! {buff} rings through every capital." },
+        { "Rend", "Warchief's Blessing", SpellWarchiefsBlessing, BuffTeam::Horde,
+            "{player} is carrying the head of Rend Blackhand to Orgrimmar. {buff} reaches every capital at {time} realm time, in {duration}!",
+            "{player} has brought down the false Warchief! {buff} rings through every capital." },
+        { "Zandalar", "Spirit of Zandalar", SpellSpiritOfZandalar, BuffTeam::Both,
+            "{player} is carrying the Heart of Hakkar to Yojamba Isle. {buff} reaches every capital at {time} realm time, in {duration}!",
+            "{player} has returned the Heart of Hakkar! {buff} fills every capital." },
     } };
 
     std::array<char const*, 24> constexpr AllianceNames =
@@ -149,7 +173,7 @@ namespace
 class classic_world_buffs : public WorldScript
 {
 public:
-    classic_world_buffs() : WorldScript("classic_world_buffs"), _cycle({ 0, 0, 0 }) { }
+    classic_world_buffs() : WorldScript("classic_world_buffs"), _cycle({ 0, 0, 0, 0, 0 }) { }
 
     // runs once at start-up (after the scripts load) and again on every .reload config. A reload keeps a cycle players were
     // already told about; new times and switches count from the next cycle.
@@ -161,6 +185,9 @@ public:
         _firstRange = NormalizeRange(ReadMinutes("Classic.WorldBuffs.FirstMinMinutes", 30),
             ReadMinutes("Classic.WorldBuffs.FirstMaxMinutes", 150));
         _cycle.SetWarningLead(ReadMinutes("Classic.WorldBuffs.WarningMinutes", 10) * MinuteMs);
+        uint32 const rendOffsetMs = ReadMinutes("Classic.WorldBuffs.Rend.OffsetMinutes", 5) * MinuteMs;
+        _cycle.SetOffset(BUFF_MIGHT_OF_STORMWIND, rendOffsetMs);
+        _cycle.SetOffset(BUFF_WARCHIEFS_BLESSING, rendOffsetMs);
         _cycle.SetOffset(BUFF_SPIRIT_OF_ZANDALAR, ReadMinutes("Classic.WorldBuffs.Zandalar.OffsetMinutes", 10) * MinuteMs);
         for (std::size_t i = 0; i < MAX_WORLD_BUFFS; ++i)
             _cycle.SetEnabled(i, sConfigMgr->GetBoolDefault(std::string("Classic.WorldBuffs.") + WorldBuffs[i].ConfigKey + ".Enable", true));
@@ -200,7 +227,7 @@ private:
 
         uint32 const tailMinutes = _cycle.TailMs() / MinuteMs;
         if (tailMinutes && _range.first <= tailMinutes)
-            TC_LOG_WARN("server.loading", "Classic.WorldBuffs: MinMinutes ({}) is not above Zandalar.OffsetMinutes ({}), so short cycles "
+            TC_LOG_WARN("server.loading", "Classic.WorldBuffs: MinMinutes ({}) is not above the last buff's offset ({} min), so short cycles "
                 "start a minute after the last one ends", _range.first, tailMinutes);
 
         ArmCycle(_firstRange, false);
@@ -242,7 +269,7 @@ private:
             Player* player = session->GetPlayer();
             if (!player || !player->IsInWorld() || !player->IsAlive() || player->IsGameMaster())
                 continue;
-            if (player->GetZoneId() != buff.ZoneId || !IsOnTeam(player, buff.Team))
+            if (!IsCapitalZone(player->GetZoneId()) || !IsOnTeam(player, buff.Team))
                 continue;
 
             // the aura alone: the spells also reach nearby allies, which would catch GMs and buff a crowd once per player
@@ -250,7 +277,7 @@ private:
                 ++buffed;
         }
 
-        TC_LOG_INFO("server.worldserver", "Classic.WorldBuffs: {} in zone {} for {} ({} players)", buff.Name, buff.ZoneId, _announcers[index], buffed);
+        TC_LOG_INFO("server.worldserver", "Classic.WorldBuffs: {} in the capitals for {} ({} players)", buff.Name, _announcers[index], buffed);
     }
 
     // a system message to every player of the team; bots do not read chat
