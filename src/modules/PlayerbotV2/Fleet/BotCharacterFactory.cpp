@@ -3,6 +3,7 @@
 #include "BotIdentityRegistry.h"
 #include "BotNamePool.h"
 #include "BotCustomizationRoll.h"
+#include "../Creator/CreatorProfessions.h"
 #include "../Services.h"
 #include "../Session/BotSession.h"
 
@@ -30,6 +31,7 @@
 #include "Player.h"
 #include "RealmList.h"
 #include "ScriptMgr.h"
+#include "SpellMgr.h"
 #include "SharedDefines.h"
 #include "StringFormat.h"
 #include "Util.h"
@@ -768,6 +770,18 @@ BotCharacterFactory::Result BotCharacterFactory::Create(
     std::string const&   requestedSurname,
     CreateOptions const& options)
 {
+    return Create(ownerSession, name, race, charClass, gender, surname, CreateOptions{});
+}
+
+BotCharacterFactory::Result BotCharacterFactory::Create(
+    WorldSession*        ownerSession,
+    std::string const&   name,
+    uint8                race,
+    uint8                charClass,
+    uint8                gender,
+    std::string const&   surname,
+    CreateOptions const& options)
+{
     if (!IsRacePlayable(race))
         return {false, fmt::format("race {} is not playable", race), {}};
 
@@ -808,6 +822,16 @@ BotCharacterFactory::Result BotCharacterFactory::Create(
         ? requestedSurname : Fleet::BotNamePool::AcquireSurname(normalized, race, gender);
     if (surname.empty())
         return {false, "no available full name (local characters or player reservations)", {}};
+
+    // An appearance the caller chose is checked before any account slot is taken, so a refused value leaves nothing behind.
+    std::vector<std::pair<uint32, uint32>> chosenCustomizations;
+    bool const customizationChosen = std::ranges::any_of(options.customization, [](uint32 v) { return v != 0; });
+    if (customizationChosen)
+    {
+        std::string error;
+        if (!PickCustomizations(race, gender, charClass, options.customization, nameLocale, chosenCustomizations, error))
+            return {false, error, {}};
+    }
 
     // An appearance the caller chose is checked before any account slot is taken, so a refused value leaves nothing behind.
     std::vector<std::pair<uint32, uint32>> chosenCustomizations;
@@ -901,6 +925,19 @@ BotCharacterFactory::Result BotCharacterFactory::Create(
     }
 
     newChar->SetAtLoginFlag(AT_LOGIN_FIRST);   // grants starting items + cinematic on first login
+
+    // Creator: the primary professions the player picked. Learned before the first save so they ride the same character
+    // rows (character_spell / character_skills) and survive until the setup pipeline raises them at level 10, which keeps
+    // a bot's own professions instead of adding the class pairing. Not in the world yet: LearnSpell sends nothing.
+    for (uint16 const skill : options.professions)
+    {
+        Creator::PrimaryProfession const* prof = Creator::FindPrimaryProfession(skill);
+        if (!prof || !sSpellMgr->GetSpellInfo(prof->apprentice, DIFFICULTY_NONE))
+            continue;
+        newChar->LearnSpell(prof->apprentice, /*dependent=*/false);
+        if (newChar->GetPureMaxSkillValue(skill) == 0)
+            newChar->SetSkill(skill, 1, 1, 75);
+    }
 
     // The save commits asynchronously - the call returns before the
     // INSERT INTO characters has actually landed on the DB worker. Under

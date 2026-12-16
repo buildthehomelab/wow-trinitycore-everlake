@@ -43,7 +43,7 @@ TEST_CASE("Demon health, armor, regen and hit from the warlock", "[WarlockPetFor
     warlock.Armor = 1000.0f;
     warlock.SpellHit = 8.5f;
 
-    CHECK(WarlockPetForever::MaxHealth(warlock) == Catch::Approx(500.0f));
+    CHECK(WarlockPetForever::MaxHealth(warlock) == Catch::Approx(625.0f));
     CHECK(WarlockPetForever::Armor(warlock) == Catch::Approx(350.0f));
     CHECK(WarlockPetForever::ManaPer5(warlock, true) == Catch::Approx(60.0f));  // Imp: 30%
     CHECK(WarlockPetForever::ManaPer5(warlock, false) == Catch::Approx(20.0f)); // the others: 10%

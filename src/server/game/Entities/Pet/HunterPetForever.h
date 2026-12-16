@@ -32,7 +32,8 @@ namespace HunterPetForever
     // health per hunter Stamina, 30% of the hunter's armor, 100% of the higher of the hunter's ranged and melee crit, and the
     // hunter's hit. Inheritance follows the hunter's current stats, buffs included.
     constexpr float AttackPowerShare = 0.10f;
-    constexpr float HealthPerStamina = 2.0f;
+    // 2 per Stamina, raised by 25% in Blizzard's hotfix of 8 December 2026 ("All Pet Health Scaling increased by 25%."): 2.5
+    constexpr float HealthPerStamina = 2.5f;
     constexpr float ArmorShare = 0.30f;
     constexpr float CritShare = 1.0f;
 

@@ -64,6 +64,9 @@ class TC_GAME_API Pet final : public Guardian
         static std::pair<PetStable::PetInfo const*, PetSaveMode> GetLoadPetInfo(PetStable const& stable, uint32 petEntry, uint32 petnumber, Optional<PetSaveMode> slot);
         bool LoadPetFromDB(Player* owner, uint32 petEntry, uint32 petnumber, bool current, Optional<PetSaveMode> forcedSlot = {});
         bool IsLoading() const override { return m_loading;}
+        // Revive Pet cast while the dead pet was not summoned: the load is async, so the revive waits for it
+        void SetPendingRevive(int32 healthPct) { m_pendingRevivePct = healthPct; }
+        void ReviveFromSpell(Player* owner, int32 healthPct, bool reposition);
         void SavePetToDB(PetSaveMode mode);
         void FillPetInfo(PetStable::PetInfo* petInfo, Optional<ReactStates> forcedReactState = {}) const;
         void Remove(PetSaveMode mode, bool returnreagent = false);
@@ -103,6 +106,7 @@ class TC_GAME_API Pet final : public Guardian
         static uint32 GetHunterPetNextLevelExperience(uint8 level);
         HappinessState GetHappinessState() const;
         float GetHappinessDamageMod() const;                    // unhappy 75%, content 100%, happy 125%
+        static bool IsHappinessOn();                            // false when Rate.PetHappiness.Decay = 0 (pets held at full)
         static int32 GetFoodBenefit(uint8 petLevel, uint32 foodLevel); // happiness per Feed Pet tick, 0 = too low level
 
         // Classic 1.60 hunter pet loyalty and training points. Loyalty follows WoW Forever (HunterPetForever.h): a rank needs XP earned since
@@ -165,6 +169,12 @@ class TC_GAME_API Pet final : public Guardian
         void CastPetAura(PetAura const* aura);
         bool IsPetAura(Aura const* aura);
 
+        // WoW Forever hotfixes, 8 Dec 2026 (Hunter and Warlock): "All Pet Base Health increased by 25%." and "All Pet Health Scaling
+        // increased by 25%." No client data carries either; the base part is applied in Guardian::InitStatsForLevel. (Everlake: Karrz's
+        // owner-power-scaling enum and RecalculateOwnerScalingAuras stay out; ours are classic_hunter_pet_scaling.cpp and
+        // classic_warlock_pet_scaling.cpp.)
+        static constexpr float FOREVER_PET_HEALTH_MOD = 1.25f;
+
         void _LoadAuras(PreparedQueryResult auraResult, PreparedQueryResult effectResult, uint32 timediff);
         void _SaveAuras(CharacterDatabaseTransaction trans);
         void _LoadSpells(PreparedQueryResult result);
@@ -207,6 +217,7 @@ class TC_GAME_API Pet final : public Guardian
         PetType m_petType;
         int32   m_duration;                                 // time until unsummon (used mostly for summoned guardians and not used for controlled pets)
         bool    m_loading;
+        int32   m_pendingRevivePct = -1;                    // >= 0: Revive Pet waits for this load
         uint32  m_focusRegenTimer;
         uint32  m_happinessTimer = HAPPINESS_LOSS_INTERVAL;
         uint32  m_loyaltyTimer = LOYALTY_TICK_INTERVAL;

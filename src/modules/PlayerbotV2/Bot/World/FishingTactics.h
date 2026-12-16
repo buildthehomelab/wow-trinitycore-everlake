@@ -24,7 +24,7 @@ namespace Playerbot {
 struct BotSnapshot;
 class BotAI;
 
-struct FishingState
+struct FishingTripState
 {
     bool   valid = false;
     bool   pole_out = false;         // it holds its fishing pole: no gear rule takes it out of its hand
@@ -32,7 +32,7 @@ struct FishingState
     uint32 map = 0;
     float  x = 0.f, y = 0.f, z = 0.f;   // where it stands
 
-    void reset() { *this = FishingState{}; }
+    void reset() { *this = FishingTripState{}; }
 };
 
 namespace FishingTactics {
@@ -45,7 +45,7 @@ void Load();
 std::size_t Count();
 // Pick the places and fish. World thread, between the map updates (Module::OnWorldUpdate), every second: a bite lasts a few.
 void Tick(uint32 now_ms);
-// Fill snap.fishing. From the snapshot build (sets the bot's travel goal).
+// Fill snap.fishing_trip. From the snapshot build (sets the bot's travel goal).
 void BuildState(Player* bot, BotAI* ai, BotSnapshot& snap);
 // The bot holds its fishing pole (no gear rule may take it out of its hand).
 bool HoldsPole(uint64 bot_low);

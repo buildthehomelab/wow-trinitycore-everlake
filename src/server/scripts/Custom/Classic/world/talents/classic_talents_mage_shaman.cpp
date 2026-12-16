@@ -67,8 +67,8 @@ enum ClassicMageTalentSpells
     SPELL_MAGE_FRIGID_POWER                 = 1326891,  // 70630: Frost damage buff that Ice Barrier grants for its duration
     SPELL_MAGE_WINTERS_CHILL_TALENT         = 11180,    // effect 1: proc chance
     SPELL_MAGE_WINTERS_CHILL                = 12579,    // 70630 effect 1: % spell power for the caster's next Cone of Cold, per stack
-    SPELL_MAGE_ARCANE_BLAST_BUFF            = 400573,   // 70707: % of Intellect as spell damage and +100% Arcane Blast cost per stack, 4 stacks, 18 s
-    SPELL_MAGE_MISSILE_BARRAGE_BUFF         = 400589    // 70707: effect 0 % channel duration, effect 1 ms on the missile interval, effect 2 % cost
+    SPELL_MAGE_MISSILE_BARRAGE_BUFF         = 400589,   // 70707: next Arcane Missiles faster, -100% mana cost, 1 charge
+    SPELL_MAGE_ARCANE_BLAST_BUFF            = 400573    // 70707: % of Intellect as spell damage and +100% Arcane Blast cost per stack, 4 stacks, 18 s
 };
 
 enum ClassicShamanTalentSpells
@@ -760,10 +760,32 @@ class classic_spell_mage_arcane_concentration : public AuraScript
     uint32 _lastGroundTickMs = 0;
 };
 
-// 5143, 5144, 5145, 8416, 8417, 10211, 10212, 25345 - Arcane Missiles: the channel start rolls Arcane Concentration's share. The channel's
-// aura sits on the mage, so its start is no harmful hit the proc row hears; the roll is made here, after the cast spent any Clearcasting it
-// found (its cast phase procs run before AfterCast), and shares the talent's 1 s cooldown with the proc row. Forever logs before the 9 Nov
-// hotfix: Clearcasting came from 8.9% of 347 channel starts (MythicSim docs/mechanics.md).
+// 12536 - Clearcasting: "the mana cost of your next damage spell is reduced by 100%". An Arcane Missiles that Missile Barrage (400589,
+// -100% Arcane Missiles mana cost) already makes free keeps Clearcasting up for the next spell (wowsims/forever, MIT, the arcane mage
+// model; Discord 12-06, dark_dancer). Both buffs are one-charge spell modifier procs on the cast (spell_proc rows 2026_10_21_42 and
+// 2026_11_12_17), so the cast used both up. The procs of one event are gathered before any charge drops, so Missile Barrage is still on
+// the mage here.
+class classic_spell_mage_clearcasting : public AuraScript
+{
+    bool CheckProc(ProcEventInfo& eventInfo)
+    {
+        Spell const* spell = eventInfo.GetProcSpell();
+        if (!spell)
+            return true;
+
+        Aura* missileBarrage = GetTarget()->GetAura(SPELL_MAGE_MISSILE_BARRAGE_BUFF);
+        return !missileBarrage || !spell->m_appliedMods.contains(missileBarrage);
+    }
+
+    void Register() override
+    {
+        DoCheckProc += AuraCheckProcFn(classic_spell_mage_clearcasting::CheckProc);
+    }
+};
+
+// 5143, 5144, 5145, 8416, 8417, 10211, 10212, 25345 - Arcane Missiles: the channel start rolls Arcane Concentration's share. The channel
+// deals no damage at its start, so the proc row never hears it; the roll is made here, after the cast spent any Clearcasting it found,
+// and it shares the talent's 1 s proc cooldown.
 class classic_spell_mage_arcane_missiles_concentration : public SpellScript
 {
     bool Validate(SpellInfo const* /*spellInfo*/) override
@@ -1439,12 +1461,25 @@ class classic_spell_sha_maelstrom_weapon : public AuraScript
     }
 };
 
-// 408505 - Maelstrom Weapon (buff): "Maelstrom Ready!" (408501, no duration) ends with the stacks
+// 408505 - Maelstrom Weapon (buff): "Maelstrom Ready!" (408501, no duration) ends with the stacks.
+// 7 Dec 2026 hotfixes (live push 114623): the buff's effect 2 raises Lightning Bolt's damage per stack, 15% in the record, while the
+// talent says "increase its damage by $s5%", its effect 4, 3/6/9/12/15% by rank (trait curve 129216). The talent's rank decides the
+// buff's amount, as for the other talents whose buff carries a fixed number.
 class classic_spell_sha_maelstrom_weapon_buff : public AuraScript
 {
     bool Validate(SpellInfo const* /*spellInfo*/) override
     {
         return ValidateSpellInfo({ SPELL_SHAMAN_MAELSTROM_READY });
+    }
+
+    void CalcLightningBoltDamage(AuraEffect const* /*aurEff*/, SpellEffectValue& amount, bool& /*canBeRecalculated*/)
+    {
+        Unit* shaman = GetCaster();
+        if (!shaman)
+            return;
+
+        if (AuraEffect const* rank = shaman->GetAuraEffect(SPELL_SHAMAN_MAELSTROM_WEAPON_TALENT, EFFECT_4))
+            amount = rank->GetAmount();
     }
 
     void HandleRemove(AuraEffect const* /*aurEff*/, AuraEffectHandleModes /*mode*/)
@@ -1454,6 +1489,7 @@ class classic_spell_sha_maelstrom_weapon_buff : public AuraScript
 
     void Register() override
     {
+        DoEffectCalcAmount += AuraEffectCalcAmountFn(classic_spell_sha_maelstrom_weapon_buff::CalcLightningBoltDamage, EFFECT_2, SPELL_AURA_ADD_PCT_MODIFIER);
         AfterEffectRemove += AuraEffectRemoveFn(classic_spell_sha_maelstrom_weapon_buff::HandleRemove, EFFECT_0, SPELL_AURA_ADD_PCT_MODIFIER, AURA_EFFECT_HANDLE_REAL);
     }
 };
@@ -2209,6 +2245,7 @@ void AddSC_classic_talents_mage_shaman()
     RegisterSpellScript(classic_spell_mage_master_of_elements);
     RegisterSpellScript(classic_spell_mage_magic_absorption);
     RegisterSpellScript(classic_spell_mage_arcane_concentration);
+    RegisterSpellScript(classic_spell_mage_clearcasting);
     RegisterSpellScript(classic_spell_mage_frostbite);
     RegisterSpellScript(classic_spell_mage_armor_chill);
     RegisterSpellAndAuraScriptPair(classic_spell_mage_fire_power, classic_spell_mage_fire_power_aura);
