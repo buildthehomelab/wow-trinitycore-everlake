@@ -111,11 +111,12 @@ jobs:
         cmake --build ${{ steps.strings.outputs.build-output-dir }} -- -k 0
         ccache -s
         ccache --evict-older-than $(($EPOCHSECONDS - ${{ steps.strings.outputs.build-start }}))s
+    # Everlake: every test in one start of the program. ctest (--target test) starts it again for each test, and loading it takes
+    # 2-17 s: 616 starts took up to 3 hours for tests that need seconds. Run from the folder ctest uses.
     - name: Unit tests
-      env:
-        CTEST_OUTPUT_ON_FAILURE: 1
+      working-directory: ${{ steps.strings.outputs.build-output-dir }}/tests
       run: |
-        cmake --build ${{ steps.strings.outputs.build-output-dir }} --target test
+        ${{ steps.strings.outputs.build-output-dir }}/bin/Debug/bin/tests --durations no
     - name: Check executables
       run: |
         cmake --install ${{ steps.strings.outputs.build-output-dir }}
