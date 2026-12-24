@@ -225,100 +225,6 @@ class classic_spell_ground_area_damage : public AuraScript
     }
 };
 
-// 1248806 - Revelation (weapon enchant 8217, Enchant Weapon - Revelation 1248805): "a chance to trigger Revelation when a non-periodic
-// spell fails to critically strike. Revelation grants 100% increased critical strike chance to the next non-periodic spell cast." The
-// client proc aura (helpful and harmful spells, 100%) names no trigger spell: the buff is the wearer's class one, and the core had no
-// handler, so the enchant did nothing. spell_proc: direct damage or heal hits that do not crit (crits and aura-only hits never roll, a
-// hit while the buff is up rolls and refreshes it; wowsims/forever evidence EV-0129). An area spell rolls once per wave, not once per
-// enemy hit (Blizzard 25 November 2026; EV-0028 showed Flamestrike's ground ticks rolling per enemy). Warriors and rogues have no Revelation buff in the client data.
-// The chance: the tooltip says it "is diminished as your critical strike chance increases" and gives no numbers. ProcChance(crit) is
-// the maximum likelihood fit of 12.1% x (1 - sheet spell crit)^4 to EV-0129's eleven logs (druid 8.5-10.1% crit: 189 of 2,233 hits;
-// druid 13.42%: 138 of 2,043; mage 10%: 94 of 1,277): 8.1% at 9.5% crit, 6.9% at 13.4%, 5.0% at 20%, 2.9% at 30%. A linear fit is as
-// good inside the data but reaches 0 at 32% crit; the fit beats a flat rate only weakly (likelihood ratio 3.2, one parameter), and
-// the 13.42% logs are also a higher level, so the curve is the best reading of thin data, to be refit when more logs come.
-class classic_spell_enchant_revelation : public AuraScript
-{
-    static constexpr uint32 SPELL_REVELATION_NO_PROC_VAMPIRIC_EMBRACE_HEAL = 15290;
-
-    // the wave that last rolled (CheckProc)
-    ObjectGuid _lastRollCastId;
-    uint32 _lastRollSpellId = 0;
-    uint32 _lastRollTimeMS = 0;
-
-    static uint32 BuffFor(uint8 playerClass)
-    {
-        switch (playerClass)
-        {
-            case CLASS_MAGE:    return 1248808;
-            case CLASS_PRIEST:  return 1323377;
-            case CLASS_WARLOCK: return 1323392;
-            case CLASS_DRUID:   return 1323400;
-            case CLASS_HUNTER:  return 1323410;
-            case CLASS_SHAMAN:  return 1323418;
-            case CLASS_PALADIN: return 1323419;
-            default:            return 0;
-        }
-    }
-
-    bool Validate(SpellInfo const* /*spellInfo*/) override
-    {
-        return ValidateSpellInfo({ 1248808, 1323377, 1323392, 1323400, 1323410, 1323418, 1323419 });
-    }
-
-    static float ProcChance(float critPct)
-    {
-        float const crit = std::clamp(critPct / 100.0f, 0.0f, 1.0f);
-        return 12.1f * std::pow(1.0f - crit, 4.0f);
-    }
-
-    bool CheckProc(ProcEventInfo& eventInfo)
-    {
-        Player const* wearer = GetTarget()->ToPlayer();
-        if (!wearer || !BuffFor(wearer->GetClass()))
-            return false;
-
-        // Only in combat and never off a melee-class spell such as a seal (live, forever-bugs #163, #401; these checks came from
-        // classic_spell_item_revelation, whose binding 2026_11_24_62 removes). Blizzard 10 November 2026: Vampiric Embrace healing no
-        // longer procs it (forever-bugs #374, closed fixed). The heal 15290 is cast with TRIGGERED_FULL_MASK and so raises no procs;
-        // the explicit check keeps it that way if the cast changes.
-        SpellInfo const* spellInfo = eventInfo.GetSpellInfo();
-        if (!wearer->IsInCombat() || !spellInfo || spellInfo->DmgClass == SPELL_DAMAGE_CLASS_MELEE || spellInfo->Id == SPELL_REVELATION_NO_PROC_VAMPIRIC_EMBRACE_HEAL)
-            return false;
-
-        DamageInfo const* damage = eventInfo.GetDamageInfo();
-        HealInfo const* heal = eventInfo.GetHealInfo();
-        if (!(damage && damage->GetDamage()) && !(heal && heal->GetHeal()))
-            return false;
-
-        // Blizzard 25 November 2026 (71139+1): "no longer rolls its proc chance for every target struck by an area of effect spell. It
-        // now rolls once per wave." A wave is one cast (its cast id), or for hits with no Spell (ground ticks) one spell's hits in one
-        // world update; the first hit of a wave that does not crit rolls, the others of that wave do not.
-        Spell const* procSpell = eventInfo.GetProcSpell();
-        ObjectGuid const castId = procSpell ? procSpell->m_castId : ObjectGuid::Empty;
-        uint32 const now = GameTime::GetGameTimeMS();
-        if (procSpell ? castId == _lastRollCastId
-                      : (_lastRollCastId.IsEmpty() && spellInfo->Id == _lastRollSpellId && now == _lastRollTimeMS))
-            return false;
-        _lastRollCastId = castId;
-        _lastRollSpellId = spellInfo->Id;
-        _lastRollTimeMS = now;
-
-        return roll_chance(ProcChance(*wearer->m_activePlayerData->SpellCritPercentage));
-    }
-
-    void HandleProc(AuraEffect const* aurEff, ProcEventInfo& /*eventInfo*/)
-    {
-        PreventDefaultAction();
-        GetTarget()->CastSpell(GetTarget(), BuffFor(GetTarget()->GetClass()), CastSpellExtraArgs(aurEff));
-    }
-
-    void Register() override
-    {
-        DoCheckProc += AuraCheckProcFn(classic_spell_enchant_revelation::CheckProc);
-        OnEffectProc += AuraEffectProcFn(classic_spell_enchant_revelation::HandleProc, EFFECT_0, SPELL_AURA_PROC_TRIGGER_SPELL);
-    }
-};
-
 // 6785, 6787, 9866, 9867 - Ravage; 9005, 9823, 9827 - Pounce
 // Blizzard hotfix 6 November 2026: "Night Elf: Shadowmelded Druids no longer have access to Ravage and Pounce." Shadowmeld (20580)
 // is a stealth aura, so a druid in Cat Form could open with them from it instead of from Prowl. Live now lists Shadowmeld as an
@@ -3552,6 +3458,7 @@ class classic_spell_item_siphon_the_grave : public AuraScript
         DoCheckEffectProc += AuraCheckEffectProcFn(classic_spell_item_siphon_the_grave::CheckProc, EFFECT_0, SPELL_AURA_PROC_TRIGGER_SPELL);
     }
 };
+
 // 1248806 - Revelation (Enchant Weapon - Revelation, enchant 8217): "a chance to trigger Revelation when a non-periodic spell fails to
 // critically strike ... Revelation's chance to trigger is diminished as your critical strike chance increases." The proc aura names no
 // spell to trigger: each class has a Revelation buff of its own (one charge, +100% crit to the next spell its class mask names), so
@@ -3607,7 +3514,7 @@ class classic_spell_item_revelation : public AuraScript
         Player* player = GetTarget()->ToPlayer();
         SpellInfo const* spellInfo = eventInfo.GetSpellInfo();
         Spell const* spell = eventInfo.GetProcSpell();
-        if (!player || !spellInfo || !spell || !BuffFor(player->GetClass()))
+        if (!player || !spellInfo || !spell || !BuffFor(player->GetClass()) || !player->IsInCombat())
             return false;
 
         // one roll per hit event: the later targets of the same cast roll nothing, whatever the first one did
@@ -4044,7 +3951,6 @@ void AddSC_classic_spell_scripts()
     RegisterSpellScript(classic_spell_pal_judgement_intermediate);
     RegisterSpellScript(classic_spell_profession_book);
     RegisterSpellScript(classic_spell_ground_area_damage);
-    RegisterSpellScript(classic_spell_enchant_revelation);
     RegisterSpellScript(classic_spell_heal_injured_druid);
     RegisterSpellScript(classic_spell_item_savory_deviate_delight);
     RegisterSpellScript(classic_spell_item_mind_control_cap);
