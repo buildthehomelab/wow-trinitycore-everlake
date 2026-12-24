@@ -210,7 +210,7 @@ private:
     bool IsViktorDone() const
     {
         InstanceScript const* instance = me->GetInstanceScript();
-        return instance && instance->GetBossState(CROL_ENC_VIKTOR) == DONE;
+        return instance && instance->GetBossState(CROL_ENC_VIKTOR_THE_VILE) == DONE;
     }
 
     void SummonWave()
