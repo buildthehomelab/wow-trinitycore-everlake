@@ -45,6 +45,19 @@ namespace
             SetEntry(15352);                                // Earth Elemental: 100 + 120 x level health, nothing read from its owner
             Template.Entry = 15352;
             Template.unit_class = CLASS_WARRIOR;
+            // CreatureTemplate's constructor leaves the numbers unset (the loader fills every one): these are read by InitStatsForLevel
+            Template.dmgschool = SPELL_SCHOOL_NORMAL;
+            Template.BaseAttackTime = BASE_ATTACK_TIME;
+            Template.RangeAttackTime = BASE_ATTACK_TIME;
+            Template.BaseVariance = 1.0f;
+            Template.RangeVariance = 1.0f;
+            Template.scale = 1.0f;
+            Template.Classification = CreatureClassifications::Normal;
+            Template.type = CREATURE_TYPE_ELEMENTAL;
+            Template.family = CREATURE_FAMILY_NONE;
+            Template.flags_extra = 0;
+            for (int32& resistance : Template.resistance)
+                resistance = 0;
             m_creatureInfo = &Template;
             m_creatureDifficulty = Template.GetDifficulty(DIFFICULTY_NONE);
         }
