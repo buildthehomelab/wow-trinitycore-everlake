@@ -538,4 +538,7 @@ void RegisterZulGurub(RaidRules& rules);
 void RegisterWorldBossesEasternKingdoms(RaidRules& rules);
 void RegisterWorldBossesKalimdor(RaidRules& rules);
 
+void RegisterHyjalSummit(RaidRules& rules);
+void RegisterBarrowDeeps(RaidRules& rules);
+
 } // namespace Playerbot::Raid

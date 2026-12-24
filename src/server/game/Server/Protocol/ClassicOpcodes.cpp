@@ -138,7 +138,7 @@ bool ClassicOpcodes::IsBuild70425OrLater()
     static bool const later = []()
     {
         std::shared_ptr<Realm const> realm = sRealmList->GetCurrentRealm();
-        return realm && realm->Build >= 70425;
+        return realm && (realm->Build == 0 || realm->Build >= 70425);
     }();
     return later;
 }

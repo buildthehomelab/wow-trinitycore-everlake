@@ -143,12 +143,19 @@ private:
     ItemPool _itemPool[MAX_AUCTION_QUALITY][MAX_ITEM_CLASS];
     ItemPool _craftedStock;     // the pool's crafted items, kept listed by AuctionHouseBot.Items.Crafted.MinStock
     ItemPool _materialStock;    // the pool's profession materials, kept listed by AuctionHouseBot.Items.TradeGoods.MinStock
+    ItemPool _forcedStock;      // AuctionHouseBot.forceIncludeItems, kept listed at least once whatever their class weight
+    ItemPool _marketStock;      // the pool's other items with a market price, kept listed by AuctionHouseBot.Items.Market.MinListings
+    uint32 _coverageLogAt = 0;  // game time of the last "items on sale" line
+    ItemPool _commodityStock;   // the pool's stackable trade goods and reagents with a market price, kept in stock by AuctionHouseBot.Items.Commodity.MinUnits
     bool _bonusQualityReported = false;
 
-    bool PostAuction(SellerConfiguration& config, AuctionHouseObject* auctionHouse, uint32 itemId, CharacterDatabaseTransaction trans, bool fullStack = false);
+    bool PostAuction(SellerConfiguration& config, AuctionHouseObject* auctionHouse, uint32 itemId, CharacterDatabaseTransaction trans,
+        uint32 stackCount = 0);
     static uint32 FullMaterialStack(ItemTemplate const* prototype);
     bool HasMinStock() const;
     void AddMinStock(SellerConfiguration& config, AuctionHouseObject* auctionHouse, CharacterDatabaseTransaction trans, uint32& budget, uint32& count);
+    void AddCommodityStock(SellerConfiguration& config, AuctionHouseObject* auctionHouse, CharacterDatabaseTransaction trans, uint32& count);
+    void AddMarketStock(SellerConfiguration& config, AuctionHouseObject* auctionHouse, CharacterDatabaseTransaction trans, uint32& count);
     void LoadSellerValues(SellerConfiguration& config);
     uint32 SetStat(SellerConfiguration& config);
     bool GetItemsToSell(SellerConfiguration& config, ItemsToSellArray& itemsToSellArray, AllItemsArray const& addedItem);

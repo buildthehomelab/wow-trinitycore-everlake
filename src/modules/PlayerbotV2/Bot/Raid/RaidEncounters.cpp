@@ -63,6 +63,14 @@ std::map<uint32_t, std::unique_ptr<RaidRules>>& Registry()
         auto kalimdor = std::make_unique<RaidRules>();
         RegisterWorldBossesKalimdor(*kalimdor);
         rules[1] = std::move(kalimdor);
+
+        // The Forever raids (RaidEncounterData_Forever.cpp): a raid map with no entry here gets no raid play at all.
+        auto hyjal = std::make_unique<RaidRules>();
+        RegisterHyjalSummit(*hyjal);
+        rules[2981] = std::move(hyjal);
+        auto barrow = std::make_unique<RaidRules>();
+        RegisterBarrowDeeps(*barrow);
+        rules[3052] = std::move(barrow);
     });
     return rules;
 }

@@ -15,22 +15,37 @@
  * with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-#ifndef TRINITYCORE_PET_SCALING_H
-#define TRINITYCORE_PET_SCALING_H
+#include "RegisterPanelService.h"
+#include "ScriptMgr.h"
 
-#include "DB2Structure.h"
-
-namespace PetScaling
+class register_panel_world : public WorldScript
 {
-    inline float FamilyScale(CreatureFamilyEntry const& family, uint8 level)
+public:
+    register_panel_world() : WorldScript("register_panel_world") { }
+
+    void OnConfigLoad(bool reload) override
     {
-        if (level >= family.MaxScaleLevel)
-            return family.MaxScale;
-        if (level <= family.MinScaleLevel)
-            return family.MinScale;
-
-        return family.MinScale + float(level - family.MinScaleLevel) / (family.MaxScaleLevel - family.MinScaleLevel) * (family.MaxScale - family.MinScale);
+        sRegisterPanel.LoadSettings(reload);
     }
-}
 
-#endif
+    // after the world is loaded and the game network is up: players never see a page for a server that is not there
+    void OnStartup() override
+    {
+        sRegisterPanel.Start();
+    }
+
+    void OnUpdate(uint32 diff) override
+    {
+        sRegisterPanel.OnWorldTick(diff);
+    }
+
+    void OnShutdown() override
+    {
+        sRegisterPanel.Stop();
+    }
+};
+
+void AddSC_register_panel()
+{
+    new register_panel_world();
+}

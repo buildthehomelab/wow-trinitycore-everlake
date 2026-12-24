@@ -5374,6 +5374,9 @@ bool Player::CanJoinConstantChannelInZone(ChatChannelsEntry const* channel, Area
     if (channel->GetFlags().HasFlag(ChatChannelFlags::ZoneBased) && zone->GetFlags().HasFlag(AreaFlags::NoChatChannels))
         return false;
 
+    if (channel->GetFlags().HasFlag(ChatChannelFlags::ZoneAttackAlerts) && zone->GetFlags().HasFlag(AreaFlags::NoLocalDefenseChannel))
+        return false;
+
     if (channel->GetFlags().HasFlag(ChatChannelFlags::OnlyInCities) && !zone->GetFlags().HasFlag(AreaFlags::AllowTradeChannel))
         return false;
 
@@ -6199,6 +6202,13 @@ void Player::UpdateCombatSkills(Unit const* victim, WeaponAttackType attType, bo
     uint32 skill;
     if (defense)
         skill = SKILL_DEFENSE;
+    else if (IsInFeralForm())
+    {
+        // Classic 1.60: cat and bear attacks train the druid's Feral Combat skill like a weapon skill (live, Discord 12-13)
+        if (attType != BASE_ATTACK || !HasSkill(SKILL_FERAL_COMBAT_CLASSIC))
+            return;
+        skill = SKILL_FERAL_COMBAT_CLASSIC;
+    }
     else
     {
         Item const* weapon = GetWeaponForAttack(attType, true);
@@ -6229,8 +6239,13 @@ void Player::UpdateCombatSkills(Unit const* victim, WeaponAttackType attType, bo
 
 void Player::UpdateWeaponSkill(WeaponAttackType attType)
 {
+    // Classic 1.60: in cat / bear form the Feral Combat skill rises instead of the weapon's (the weapon skill does not)
     if (IsInFeralForm())
-        return;                                             // no weapon skill gain in cat / bear form
+    {
+        if (attType == BASE_ATTACK && HasSkill(SKILL_FERAL_COMBAT_CLASSIC))
+            UpdateSkillPro(SKILL_FERAL_COMBAT_CLASSIC, 1000, 1);
+        return;
+    }
 
     uint32 skill = SKILL_UNARMED;
     if (Item const* weapon = GetWeaponForAttack(attType, true))
@@ -6372,7 +6387,7 @@ void Player::UpdateSkillsForLevel()
 
         if (GetSkillRangeType(rcEntry) == SKILL_RANGE_LEVEL)
         {
-            if (rcEntry->Flags & SKILL_FLAG_ALWAYS_MAX_VALUE)
+            if ((rcEntry->Flags & SKILL_FLAG_ALWAYS_MAX_VALUE) || pskill == SKILL_POISONS)   // Poisons: see LearnDefaultSkill
                 SetSkillRank(itr->second.pos, maxSkill);
 
             SetSkillMaxRank(itr->second.pos, maxSkill);
@@ -7198,7 +7213,25 @@ void Player::UpdateZoneAndAreaId()
 void Player::UpdateIndoorsOutdoorsAuras()
 {
     if (sWorld->getBoolConfig(CONFIG_VMAP_INDOOR_CHECK))
-        RemoveAurasWithAttribute(IsOutdoors() ? SPELL_ATTR0_ONLY_INDOORS : SPELL_ATTR0_ONLY_OUTDOORS);
+    {
+        if (!IsOutdoors() && !sWorld->getBoolConfig(CONFIG_CLASSIC_SHAPESHIFT_INDOORS_RULES))
+        {
+            // Classic.ShapeshiftIndoorsRules: 0 allows shapeshift forms indoors, keep their aura
+            // even though the spell carries SPELL_ATTR0_ONLY_OUTDOORS
+            for (AuraApplicationMap::iterator iter = m_appliedAuras.begin(); iter != m_appliedAuras.end();)
+            {
+                SpellInfo const* spell = iter->second->GetBase()->GetSpellInfo();
+                if (spell->HasAttribute(SPELL_ATTR0_ONLY_OUTDOORS) && !spell->HasAura(SPELL_AURA_MOD_SHAPESHIFT))
+                    RemoveAura(iter);
+                else
+                    ++iter;
+            }
+        }
+        else
+        {
+            RemoveAurasWithAttribute(IsOutdoors() ? SPELL_ATTR0_ONLY_INDOORS : SPELL_ATTR0_ONLY_OUTDOORS);
+        }
+    }
 
     // Classic: walking indoors dismounts
     if (HasAuraType(SPELL_AURA_MOUNTED) && IsMountRestrictedHere(false))
@@ -8500,10 +8533,13 @@ void Player::UpdateHostileAreaState(AreaTableEntry const* area)
         {
             if (InBattleground() || area->GetFlags().HasFlag(AreaFlags::CombatZone) || (area->PvpCombatWorldStateID != -1 && WorldStateMgr::GetValue(area->PvpCombatWorldStateID, GetMap()) != 0))
                 pvpInfo.IsInHostileArea = true;
-            else if (IsWarModeLocalActive() || (area->GetFlags().HasFlag(AreaFlags::EnemiesPvPFlagged)))
+            // A PvP / RP-PvP realm (worldserver.conf GameType) has no War Mode in the classic client: contested territory (Stranglethorn,
+            // Hillsbrad, Tanaris...) and enemy territory flag everyone in them, as on a live classic PvP realm. Before, only War Mode
+            // did, so on an RP-PvP realm neither side was flagged in Stranglethorn (Discord 12-14, Mansen: the opposing bots).
+            else if (IsWarModeLocalActive() || sWorld->IsPvPRealm() || (area->GetFlags().HasFlag(AreaFlags::EnemiesPvPFlagged)))
             {
                 if (area->GetFlags().HasFlag(AreaFlags::Contested))
-                    pvpInfo.IsInHostileArea = IsWarModeLocalActive();
+                    pvpInfo.IsInHostileArea = IsWarModeLocalActive() || sWorld->IsPvPRealm();
                 else
                 {
                     FactionTemplateEntry const* factionTemplate = GetFactionTemplateEntry();
@@ -11702,6 +11738,33 @@ InventoryResult Player::CanStoreItem(uint8 bag, uint8 slot, ItemPosCountVec &des
 
     // not specific bag or have space for partly store only in specific bag
 
+    bool const preferDedicatedBag = !pItem && (pProto->GetBagFamily() || pProto->IsCraftingReagent());
+    auto tryMergeBackpack = [&]() -> Optional<InventoryResult>
+    {
+        return tryHandleInvStoreResult(CanStoreItem_InInventorySlots(INVENTORY_SLOT_ITEM_START, inventorySlotEnd,
+            dest, pProto, count, true, pItem, bag, slot));
+    };
+    auto tryMergeGeneralBags = [&]() -> Optional<InventoryResult>
+    {
+        for (uint32 i = INVENTORY_SLOT_BAG_START; i < INVENTORY_SLOT_BAG_END; i++)
+        {
+            if (Optional<InventoryResult> handled = tryHandleBagStoreResult(
+                CanStoreItem_InBag(i, dest, pProto, count, true, true, pItem, bag, slot)))
+                return handled;
+        }
+        return std::nullopt;
+    };
+    auto tryMergeReagentBag = [&]() -> Optional<InventoryResult>
+    {
+        for (uint32 i = REAGENT_BAG_SLOT_START; i < REAGENT_BAG_SLOT_END; i++)
+        {
+            if (Optional<InventoryResult> handled = tryHandleBagStoreResult(
+                CanStoreItem_InBag(i, dest, pProto, count, true, true, pItem, bag, slot)))
+                return handled;
+        }
+        return std::nullopt;
+    };
+
     // search stack for merge to
     if (pProto->GetMaxStackSize() != 1)
     {
@@ -11716,9 +11779,12 @@ InventoryResult Player::CanStoreItem(uint8 bag, uint8 slot, ItemPosCountVec &des
         if (Optional<InventoryResult> res2 = tryHandleInvStoreResult(res))
             return *res2;
 
-        res = CanStoreItem_InInventorySlots(INVENTORY_SLOT_ITEM_START, inventorySlotEnd, dest, pProto, count, true, pItem, bag, slot);
-        if (Optional<InventoryResult> res2 = tryHandleInvStoreResult(res))
-            return *res2;
+        // Stacks already in the bags always fill up first, wherever they are (as on live: a looted reagent tops up the stack in
+        // the backpack instead of starting a new one in the reagent bag). New items with a dedicated bag type only check that
+        // bag's stacks first; free slots in it are preferred further down.
+        if (!preferDedicatedBag)
+            if (Optional<InventoryResult> res2 = tryMergeBackpack())
+                return *res2;
 
         // Classic 1.60: a profession or soul bag may sit in the reagent bag slot too (ITEM_FLAG5_CLASSIC_FITS_REAGENT_BAG_SLOT)
         if (pProto->GetBagFamily())
@@ -11732,21 +11798,15 @@ InventoryResult Player::CanStoreItem(uint8 bag, uint8 slot, ItemPosCountVec &des
         }
 
         if (pProto->IsCraftingReagent())
-        {
-            for (uint32 i = REAGENT_BAG_SLOT_START; i < REAGENT_BAG_SLOT_END; i++)
-            {
-                res = CanStoreItem_InBag(i, dest, pProto, count, true, true, pItem, bag, slot);
-                if (Optional<InventoryResult> res2 = tryHandleBagStoreResult(res))
-                    return *res2;
-            }
-        }
-
-        for (uint32 i = INVENTORY_SLOT_BAG_START; i < INVENTORY_SLOT_BAG_END; i++)
-        {
-            res = CanStoreItem_InBag(i, dest, pProto, count, true, true, pItem, bag, slot);
-            if (Optional<InventoryResult> res2 = tryHandleBagStoreResult(res))
+            if (Optional<InventoryResult> res2 = tryMergeReagentBag())
                 return *res2;
-        }
+
+        if (preferDedicatedBag)
+            if (Optional<InventoryResult> res2 = tryMergeBackpack())
+                return *res2;
+
+        if (Optional<InventoryResult> res2 = tryMergeGeneralBags())
+            return *res2;
     }
 
     // search free slot - key ring case (keys go on the key ring before any bag, like the client's own sorting)
@@ -14937,6 +14997,14 @@ void Player::RemoveArenaEnchantments(EnchantmentSlot slot)
 }
 
 // duration == 0 will remove item enchant
+uint32 Player::GetEnchantmentTimeLeft(Item const* item, EnchantmentSlot slot) const
+{
+    for (EnchantDuration const& d : m_enchantDuration)
+        if (d.item == item && d.slot == slot)
+            return d.leftduration;
+    return item ? item->GetEnchantmentDuration(slot) : 0;
+}
+
 void Player::AddEnchantmentDuration(Item* item, EnchantmentSlot slot, uint32 duration)
 {
     if (!item)
@@ -15415,8 +15483,10 @@ void Player::SendNewItem(Item* item, uint32 quantity, bool pushed, bool created,
     packet.ProxyItemID = item->GetTemplate()->QuestLogItemId;
     packet.Quantity = quantity;
     packet.QuantityInInventory = GetItemCount(item->GetEntry());
-    if (QuestObjective const* questObjective = GetQuestObjectiveForItem(item->GetEntry(), false))
-        packet.QuantityInQuestLog = GetQuestObjectiveData(*questObjective);
+    // QuantityInQuestLog stays 0: the 1.60 client shows the "Item: x/y" objective line again for every push that carries it,
+    // even after the objective is complete (Linen Cloth 10/10 on every extra cloth, Aithien 12-14). Live never fills it: 5,555
+    // item pushes in our 1.60.1 sniffs, quest-only items such as Gold Dust 1..10 of 10 included, all carry 0. Objective progress
+    // reaches the client through the quest log fields as before.
 
     packet.BattlePetSpeciesID = item->GetModifier(ITEM_MODIFIER_BATTLE_PET_SPECIES_ID);
     packet.BattlePetBreedID = item->GetModifier(ITEM_MODIFIER_BATTLE_PET_BREED_DATA) & 0xFFFFFF;
@@ -15628,7 +15698,9 @@ void Player::PrepareGossipMenu(WorldObject* source, uint32 menuId, bool showQues
     }
 
     // Classic 1.60: the client opens trainers and vendors only through a gossip option. NPCs whose menu (vanilla data, sniffed
-    // menus) lacks the option for a service they have get it added here.
+    // menus) lacks the option for a service they have get it added here. A menu that has the option in its data, shown or hidden by
+    // its conditions, gets none: a hidden one is the NPC's own gate (Georgio Bolero 1346's "Train me" needs tailoring 125), and an
+    // added option would open the service anyway.
     if (Creature* creature = source->ToCreature())
     {
         GossipMenu& menu = PlayerTalkClass->GetGossipMenu();
@@ -15636,6 +15708,9 @@ void Player::PrepareGossipMenu(WorldObject* source, uint32 menuId, bool showQues
         {
             for (GossipMenuItem const& item : menu.GetMenuItems())
                 if (item.OptionNpc == optionNpc)
+                    return true;
+            for (auto const& [_, dataItem] : menuItemBounds)
+                if (dataItem.OptionNpc == optionNpc)
                     return true;
             return false;
         };
@@ -16105,6 +16180,19 @@ int32 Player::GetQuestLevel(uint32 contentTuningId) const
     return 0;
 }
 
+// A trivial quest gets the grey "low level" mark, which the client hides unless "Low Level Quests" tracking is on.
+// Classic 1.60: a quest with a Classic level (quest_template_classic_level) is trivial once it is grey to the player, the same grey
+// line as for creatures (Trinity::XP::GetGrayLevel: 47 at level 60). The flat Quests.LowLevelHideDiff (5) hid level 53 Scarlet
+// Diversions 5096 from level 59 on, so High Executor Derrington showed no mark at all (barselon, 12-13). Other quests keep the
+// config rule.
+bool Player::IsQuestTrivial(Quest const* quest) const
+{
+    if (quest->GetClassicQuestLevel() > 0)
+        return quest->GetClassicQuestLevel() <= int32(Trinity::XP::GetGrayLevel(GetLevel()));
+
+    return GetLevel() > (GetQuestLevel(quest) + sWorld->getIntConfig(CONFIG_QUEST_LOW_LEVEL_HIDE_DIFF));
+}
+
 void Player::PrepareQuestMenu(ObjectGuid guid)
 {
     QuestRelationResult objectQR;
@@ -16446,12 +16534,15 @@ void Player::AddQuestAndCheckCompletion(Quest const* quest, Object* questGiver)
             Item* item = static_cast<Item*>(questGiver);
             sScriptMgr->OnQuestAccept(this, item, quest);
 
-            // There are two cases where the source item is not destroyed when the quest is accepted:
-            // - It is required to finish the quest
+            // There are three cases where the source item is not destroyed when the quest is accepted:
+            // - It is flagged ITEM_FLAG3_DONT_DESTROY_ON_QUEST_ACCEPT
+            // - It is required to finish the quest (an item objective names it). Unique or not: taking it would leave the
+            //   quest impossible to finish. The Craftsman's Writs (WoW Forever) start their quest and are its first
+            //   objective ("This writ must be in your possession to complete the transaction"), and are not unique.
             // - It is the same item present in the source item field (item that would be given on quest accept)
             // Everlake: an objective item is kept even when it is not unique, as on live: the Advertising License
             // Application (270887/270888, MaxCount 0) starts Sign Me Up! and is one of its objectives
-            bool destroyItem = true;
+            bool destroyItem = !item->GetTemplate()->HasFlag(ITEM_FLAG3_DONT_DESTROY_ON_QUEST_ACCEPT);
 
             for (QuestObjective const& obj : quest->GetObjectives())
             {
@@ -16897,6 +16988,9 @@ void Player::RewardQuest(Quest const* quest, LootItemType rewardType, uint32 rew
                 {
                     Item* item = StoreNewItem(dest, itemId, true, GenerateItemRandomBonusListId(itemId), {}, ItemContext::Quest_Reward);
                     SendNewItem(item, quest->RewardItemCount[i], true, false);
+                    // Classic 1.60: the reward pops up as a loot alert, as on live (the official server sends a NewItem toast with
+                    // method QuestComplete for every reward item, sniffs 2026-12-01..12)
+                    SendDisplayToast(itemId, DisplayToastType::NewItem, false, quest->RewardItemCount[i], DisplayToastMethod::QuestComplete, quest_id, item);
                 }
                 else if (quest->IsDFQuest())
                     SendItemRetrievalMail(itemId, quest->RewardItemCount[i], ItemContext::Quest_Reward);
@@ -16944,6 +17038,8 @@ void Player::RewardQuest(Quest const* quest, LootItemType rewardType, uint32 rew
                             {
                                 Item* item = StoreNewItem(dest, rewardId, true, GenerateItemRandomBonusListId(rewardId), {}, ItemContext::Quest_Reward);
                                 SendNewItem(item, quest->RewardChoiceItemCount[i], true, false);
+                                SendDisplayToast(rewardId, DisplayToastType::NewItem, false, quest->RewardChoiceItemCount[i],
+                                    DisplayToastMethod::QuestComplete, quest_id, item);
                             }
                         }
 
@@ -18035,7 +18131,7 @@ QuestGiverStatus Player::GetQuestDialogStatus(Object const* questgiver) const
 
         if (quest->IsTurnIn() && CanTakeQuest(quest, false))
         {
-            bool isTrivial = GetLevel() > (GetQuestLevel(quest) + sWorld->getIntConfig(CONFIG_QUEST_LOW_LEVEL_HIDE_DIFF));
+            bool isTrivial = IsQuestTrivial(quest);
             if (quest->IsRepeatable())
                 result |= isTrivial ? QuestGiverStatus::TrivialRepeatableTurnin : QuestGiverStatus::RepeatableTurnin;
             else
@@ -18058,7 +18154,7 @@ QuestGiverStatus Player::GetQuestDialogStatus(Object const* questgiver) const
             {
                 if (SatisfyQuestLevel(quest, false))
                 {
-                    bool isTrivial = GetLevel() > (GetQuestLevel(quest) + sWorld->getIntConfig(CONFIG_QUEST_LOW_LEVEL_HIDE_DIFF));
+                    bool isTrivial = IsQuestTrivial(quest);
                     if (quest->IsImportant())
                         result |= isTrivial ? QuestGiverStatus::TrivialImportantQuest : QuestGiverStatus::ImportantQuest;
                     else if (quest->IsMeta())
@@ -20412,6 +20508,10 @@ bool Player::LoadFromDB(ObjectGuid guid, CharacterDatabaseQueryHolder const& hol
             areaTrigger = sObjectMgr->GetGoBackTrigger(mapId);
             check = true;
         }
+        // Instance.KeepDungeonProgress: the instance was rebuilt as it was when the server went down, so the player stays where they logged out
+        else if (instanceId && isNewMap && map->GetInstanceId() == instanceId && map->ToInstanceMap() && map->ToInstanceMap()->IsDungeonProgressRestored())
+        {
+        }
         else if (instanceId && isNewMap) // ... and instance is reseted then look for entrance.
         {
             if (InstanceScript const* instanceScript = map->ToInstanceMap()->GetInstanceScript())
@@ -22071,7 +22171,8 @@ bool Player::Satisfy(AccessRequirement const* ar, uint32 target_map, TransferAbo
 
             if (report)
             {
-                if (missingQuest && !ar->questFailedText.empty())
+                // A missing key item with no level shortfall uses the entrance text too: the level-and-item string would read "level 0".
+                if ((missingQuest || (missingItem && !LevelMin)) && !ar->questFailedText.empty())
                     ChatHandler(GetSession()).PSendSysMessage("%s", ar->questFailedText.c_str());
                 else if (mapDiff->Message[sWorld->GetDefaultDbcLocale()][0] != '\0' || failedMapDifficultyXCondition) // if (missingAchievement) covered by this case
                 {
@@ -23916,6 +24017,12 @@ void Player::ResetInstances(InstanceResetMethod method)
         else
             ++itr;
     }
+
+    // Instance.KeepDungeonProgress: a kept dungeon nobody has entered since the restart is not loaded, so the loop above cannot see it
+    if (method == InstanceResetMethod::Manual || method == InstanceResetMethod::OnChangeDifficulty)
+        for (uint32 mapId : sInstanceLockMgr.ForgetUnloadedDungeonProgress(GetGUID()))
+            if (method == InstanceResetMethod::Manual)
+                SendResetInstanceSuccess(mapId);
 }
 
 void Player::SendResetInstanceSuccess(uint32 MapId) const
@@ -25349,6 +25456,10 @@ bool Player::ActivateTaxiPathTo(std::vector<uint32> const& nodes, Creature* npc 
 
     if (HasUnitFlag(UNIT_FLAG_REMOVE_CLIENT_CONTROL))
         return false;
+
+    if (SpellShapeshiftFormEntry const* shapeshift = sSpellShapeshiftFormStore.LookupEntry(GetShapeshiftForm()))
+        if (shapeshift->GetFlags().HasFlag(SpellShapeshiftFormFlags::StanceCancelsAtFlightmaster))
+            RemoveAurasByType(SPELL_AURA_MOD_SHAPESHIFT);
 
     // taximaster case
     if (npc)
@@ -27779,7 +27890,9 @@ void Player::LearnDefaultSkill(SkillRaceClassInfoEntry const* rcInfo)
         {
             uint16 skillValue = 1;
             uint16 maxValue = GetMaxSkillValueForLevel();
-            if (rcInfo->Flags & SKILL_FLAG_ALWAYS_MAX_VALUE)
+            // Classic 1.60: Poisons has no skill-ups (its recipes name no difficulty ranks in this client), so like a skill
+            // flagged always-max it is 5 per level; the trainers' poison ranks ask for it (Instant Poison II 120 at level 28)
+            if ((rcInfo->Flags & SKILL_FLAG_ALWAYS_MAX_VALUE) || skillId == SKILL_POISONS)
                 skillValue = maxValue;
             else if (GetClass() == CLASS_DEATH_KNIGHT)
                 skillValue = std::min(std::max<uint16>({ 1, uint16((GetLevel() - 1) * 5) }), maxValue);
@@ -34211,6 +34324,22 @@ static bool ForEachEquipmentSlot(InventoryType inventoryType, bool canDualWield,
     }
 }
 
+// Classic 1.60 (WoW Forever) average item level, as the game shows it on the character sheet: head, neck, shoulders, back, chest,
+// wrists, hands, waist, legs, feet, two rings, two trinkets, main hand, off hand and ranged = 17 slots; a two-hander without Titan's
+// Grip fills both hands and counts once, so the divisor is 16, as it is with both hands empty (warcraft.wiki.gg API_GetAverageItemLevel,
+// Forever 1.60.1). The retail rule this core had (shirt and tabard counted, ranged slot added, two-hander counted twice, always / 16)
+// put every Classic character about 4 item levels above live with the same gear.
+static float ClassicAverageItemLevelDivisor(InventoryType mainHandType, bool hasMainHand, bool hasOffHand, bool canTitanGrip)
+{
+    if (!hasMainHand && !hasOffHand)
+        return 16.0f;
+
+    if (hasMainHand && !hasOffHand && mainHandType == INVTYPE_2HWEAPON && !canTitanGrip)
+        return 16.0f;
+
+    return 17.0f;
+}
+
 void Player::UpdateAverageItemLevelTotal()
 {
     std::array<std::tuple<InventoryType, uint32, ObjectGuid>, EQUIPMENT_SLOT_END> bestItemLevels = { };
@@ -34259,12 +34388,14 @@ void Player::UpdateAverageItemLevelTotal()
         return ItemSearchCallbackResult::Continue;
     });
 
-    // If main hand is a 2h weapon, count it twice
-    std::tuple<InventoryType, uint32, ObjectGuid> const& mainHand = bestItemLevels[EQUIPMENT_SLOT_MAINHAND];
-    if (!m_canTitanGrip && std::get<0>(mainHand) == INVTYPE_2HWEAPON)
-        sum += std::get<1>(mainHand);
+    // Classic 1.60 (WoW Forever): the shirt and tabard count as 0, the ranged slot counts, and the sum is divided by 17 slots, or by
+    // 16 when a two-hander fills both hands (counted once) or both hands are empty. See ClassicAverageItemLevelDivisor.
+    sum -= std::get<1>(bestItemLevels[EQUIPMENT_SLOT_BODY]);
+    sum -= std::get<1>(bestItemLevels[EQUIPMENT_SLOT_TABARD]);
 
-    sum /= 16.0f;
+    std::tuple<InventoryType, uint32, ObjectGuid> const& mainHand = bestItemLevels[EQUIPMENT_SLOT_MAINHAND];
+    std::tuple<InventoryType, uint32, ObjectGuid> const& offHand = bestItemLevels[EQUIPMENT_SLOT_OFFHAND];
+    sum /= ClassicAverageItemLevelDivisor(std::get<0>(mainHand), std::get<1>(mainHand) != 0, std::get<1>(offHand) != 0, m_canTitanGrip);
     SetAverageItemLevel(sum, AvgItemLevelCategory::Base);
 }
 
@@ -34285,18 +34416,21 @@ void Player::UpdateAverageItemLevelEquipped()
             uint32 itemLevelEffective = Item::GetItemLevel(pItem->GetTemplate(), *pItem->GetBonus(), GetEffectiveLevel(), pItem->GetModifier(ITEM_MODIFIER_TIMEWALKER_LEVEL),
                 m_unitData->MinItemLevel, m_unitData->MinItemLevelCutoff, IsUsingPvpItemLevels() && pItem->GetTemplate()->HasFlag(ITEM_FLAG3_IGNORE_ITEM_LEVEL_CAP_IN_PVP) ? 0 : m_unitData->MaxItemLevel,
                 IsUsingPvpItemLevels(), azeriteLevel, 0);
+            // Classic 1.60: the shirt and tabard count as 0
+            if (i == EQUIPMENT_SLOT_BODY || i == EQUIPMENT_SLOT_TABARD)
+                continue;
+
             totalItemLevel += itemLevel;
             totalItemLevelEffective += itemLevelEffective;
-            if (!m_canTitanGrip && i == EQUIPMENT_SLOT_MAINHAND && pItem->GetTemplate()->GetInventoryType() == INVTYPE_2HWEAPON) // 2h weapon counts twice
-            {
-                totalItemLevel += itemLevel;
-                totalItemLevelEffective += itemLevelEffective;
-            }
         }
     }
 
-    totalItemLevel /= 16.0;
-    totalItemLevelEffective /= 16.0;
+    Item const* mainHand = GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_MAINHAND);
+    Item const* offHand = GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_OFFHAND);
+    float const divisor = ClassicAverageItemLevelDivisor(mainHand ? mainHand->GetTemplate()->GetInventoryType() : INVTYPE_NON_EQUIP,
+        mainHand != nullptr, offHand != nullptr, m_canTitanGrip);
+    totalItemLevel /= divisor;
+    totalItemLevelEffective /= divisor;
     SetAverageItemLevel(totalItemLevel, AvgItemLevelCategory::EquippedBase);
     SetAverageItemLevel(totalItemLevelEffective, AvgItemLevelCategory::EquippedEffective);
 }
@@ -34813,7 +34947,9 @@ void Player::SendDisplayToast(uint32 entry, DisplayToastType type, bool isBonusR
 
             displayToast.BonusRoll = isBonusRoll;
             displayToast.Item.Initialize(item);
-            displayToast.LootSpec = 0; // loot spec that was selected when loot was generated (not at loot time)
+            // the loot specialization, else the current one: live sends the player's specialization here (1485, 1488, 1490 in the
+            // sniffs of 2026-12-01..12), never 0, for quest rewards
+            displayToast.LootSpec = GetLootSpecId() ? int32(GetLootSpecId()) : int32(GetPrimarySpecialization());
             displayToast.Gender = GetNativeGender();
             break;
         }
@@ -35044,7 +35180,10 @@ void Player::ExecutePendingSpellCastRequest()
     }
 
     // auto-selection buff level base at target level (in spellInfo)
-    if (targets.GetUnitTarget())
+    // Only buffs on friendly targets drop to a lower rank. Kidney Shot counted as a buff here (its third effect,
+    // aura 270 MOD_SCHOOL_MASK_DAMAGE_FROM_CASTER with 0 points on the target, reads as positive), so rank 2 on a level 24
+    // mob became rank 1.
+    if (targets.GetUnitTarget() && castingUnit->IsFriendlyTo(targets.GetUnitTarget()))
     {
         SpellInfo const* actualSpellInfo = spellInfo->GetAuraRankForLevel(targets.GetUnitTarget()->GetLevelForTarget(this));
 

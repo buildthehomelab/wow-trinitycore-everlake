@@ -178,11 +178,16 @@ class classic_spell_warr_stance_rage : public AuraScript
     }
 };
 
-// 12317 - Enrage (talent): "Gives you a 30% chance to deal $m1% increased Physical damage for 12 sec after being the victim of any
-// damaging attack." The 30% is the talent proc chance (client data); the buff is the vanilla Enrage 12880 (physical damage done) with the
-// rank amount.
+// 12317 - Enrage (talent): "Gives you a $m2% chance to deal $m1% increased Physical damage after being the victim of any damaging attack, and a
+// $h% chance to deal $m3% increased Physical damage after being the victim of a Critical Strike. Lasts $12880d." WoW Forever hotfix of 15 Dec
+// 2026: 30% for 2/4/6/8/10% on any hit, 100% for 5/10/15/20/25% on a critical strike, and "Enrage from being critically struck is only
+// overwritten by the weaker Enrage if the remaining duration is less than 3 seconds". Live push 114967 moved the 30% from the talent's
+// proc chance (now 100) into effect 1; the script still cast the buff on every damaging hit. Effect 0 is the any-hit amount, effect 2 the
+// critical one (rank curves 129640 / 129641; without them 2.5 times effect 0, live's ratio at every rank). The buff is the vanilla Enrage 12880.
 class classic_spell_warr_enrage_talent : public AuraScript
 {
+    static constexpr int32 KEEP_STRONGER_MS = 3 * IN_MILLISECONDS;
+
     bool Validate(SpellInfo const* /*spellInfo*/) override
     {
         return ValidateSpellInfo({ SPELL_WARRIOR_ENRAGE_BUFF });
@@ -198,14 +203,33 @@ class classic_spell_warr_enrage_talent : public AuraScript
     {
         PreventDefaultAction();
 
-        AuraEffect const* talent = GetEffect(EFFECT_0);
-        if (!talent || talent->GetAmountAsInt() <= 0)
+        AuraEffect const* anyHit = GetEffect(EFFECT_0);
+        if (!anyHit || anyHit->GetAmountAsInt() <= 0)
             return;
 
+        int32 amount = 0;
+        if (eventInfo.GetHitMask() & PROC_HIT_CRITICAL)
+        {
+            AuraEffect const* critical = GetEffect(EFFECT_2);
+            amount = critical && critical->GetAmountAsInt() > 0 ? critical->GetAmountAsInt() : anyHit->GetAmountAsInt() * 5 / 2;
+        }
+        else
+        {
+            AuraEffect const* chance = GetEffect(EFFECT_1);
+            if (!roll_chance(chance && chance->GetAmountAsInt() > 0 ? chance->GetAmountAsInt() : 30))
+                return;
+            amount = anyHit->GetAmountAsInt();
+        }
+
         Unit* warrior = GetTarget();
-        warrior->CastSpell(warrior, SPELL_WARRIOR_ENRAGE_BUFF, CastSpellExtraArgs(talent)
+        if (Aura const* current = warrior->GetAura(SPELL_WARRIOR_ENRAGE_BUFF))
+            if (AuraEffect const* currentEffect = current->GetEffect(EFFECT_0))
+                if (currentEffect->GetAmountAsInt() > amount && current->GetDuration() >= KEEP_STRONGER_MS)
+                    return;
+
+        warrior->CastSpell(warrior, SPELL_WARRIOR_ENRAGE_BUFF, CastSpellExtraArgs(anyHit)
             .SetTriggeringSpell(eventInfo.GetProcSpell())
-            .AddSpellBP0(talent->GetAmount()));
+            .AddSpellBP0(amount));
     }
 
     void Register() override

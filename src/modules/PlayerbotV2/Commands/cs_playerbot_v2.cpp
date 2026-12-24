@@ -1302,23 +1302,37 @@ public:
         return true;
     }
 
-    static bool HandleBotLfg(ChatHandler* handler, Optional<std::string> ownRoleArg)
+    static bool HandleBotLfg(ChatHandler* handler, Optional<std::string> ownRoleArg, Optional<std::string> secondArg)
     {
         Playerbot::BotLanguage::LocalizedHandler localized(handler); handler = localized.Get();   // replies in the player's language
         WorldSession* sess = handler->GetSession();
         Player* me = sess ? sess->GetPlayer() : nullptr;
         if (!me || !Playerbot::Services::Initialized())
         { handler->SendSysMessage("`.bot lfg` is in-game only."); return Refuse(handler); }
+        // `.bot lfg [size] [tank|healer|dps]`, either order: a number 5-40 is the party size (a 40-man raid: `.bot lfg 40`), a word
+        // is your own role.
         Playerbot::Role own = Playerbot::Role::Unknown;
-        if (ownRoleArg)
+        uint32 wantSize = 0;
+        for (Optional<std::string> const* arg : { &ownRoleArg, &secondArg })
         {
+            if (!*arg)
+                continue;
+            std::string const& word = **arg;
+            if (!word.empty() && std::all_of(word.begin(), word.end(), [](char c) { return c >= '0' && c <= '9'; }))
+            {
+                uint32 const n = word.size() <= 3 ? uint32(std::stoul(word)) : 0u;
+                if (n < 5 || n > 40)
+                { handler->SendSysMessage("Usage: .bot lfg [5-40] [tank|healer|dps] (party size, your own role)"); return Refuse(handler); }
+                wantSize = n;
+                continue;
+            }
             bool ok = false;
-            own = ParseRoleWord(*ownRoleArg, ok);
+            own = ParseRoleWord(word, ok);
             if (!ok)
-            { handler->SendSysMessage("Usage: .bot lfg [tank|healer|dps] (your own role)"); return Refuse(handler); }
+            { handler->SendSysMessage("Usage: .bot lfg [5-40] [tank|healer|dps] (party size, your own role)"); return Refuse(handler); }
         }
         std::string msg;
-        bool const ok = Playerbot::V2::LfgFillNow(me, own, msg);
+        bool const ok = Playerbot::V2::LfgFillNow(me, own, msg, wantSize);
         handler->SendSysMessage(msg.c_str());
         return ok ? true : Refuse(handler);
     }
@@ -5437,7 +5451,7 @@ public:
                     std::string(TCode::SlugOfClass(p->GetClass())).c_str());
                 return false;
             }
-            TCode::Error const error = !parsed.ok() ? parsed.error : TCode::Validate(parsed, layout).error;
+            TCode::Error const error = !parsed.ok() ? parsed.error : TCode::Validate(parsed, layout, ::Playerbot::Classic::GetTalentPointCap()).error;
             if (error != TCode::Error::None)
             {
                 handler->PSendSysMessage("talentcode: refused (error %u): %s", uint32(error), std::string(TCode::ErrorText(error)).c_str());

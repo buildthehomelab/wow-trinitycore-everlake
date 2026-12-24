@@ -82,6 +82,14 @@ class TC_DATABASE_API MySQLConnection
         void StartWorkerThread(Trinity::Asio::IoContext* context);
         std::thread::id GetWorkerThreadId() const;
 
+        /// Database.ConnectTimeout and Database.OutageTime, in seconds (DatabaseLoader reads them). A lost connection keeps
+        /// trying to reconnect for the outage time before the server stops.
+        static void SetTimeouts(uint32 connectTimeout, uint32 outageTime);
+        static uint32 GetOutageTimeMs();
+        /// How long the oldest database call still in progress, on any thread, has been waiting (a query, or a reconnect);
+        /// 0 when none is. The world server's freeze detector waits for the database instead of crashing while this is long.
+        static uint32 GetLongestWaitMs();
+
     protected:
         /// Tries to acquire lock. If lock is acquired by another thread
         /// the calling parent will just try another connection
@@ -103,7 +111,7 @@ class TC_DATABASE_API MySQLConnection
         bool                                 m_prepareError;  //!< Was there any error while preparing statements?
 
     private:
-        bool _HandleMySQLErrno(uint32 errNo, uint8 attempts = 15); // 45 s of 3 s retries: rides out a MySQL container restart, under the 60 s freeze detector
+        bool _HandleMySQLErrno(uint32 errNo);  // a lost connection: reconnects every 3 s for up to Database.OutageTime
 
         int TryExecuteTransaction(std::vector<TransactionData> const& queries, bool& commitSent);
         int GetTransactionError();  //!< Last error code, never 0

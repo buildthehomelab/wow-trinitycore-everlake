@@ -60,6 +60,19 @@ namespace AuctionBotVanilla
     // Stack size of a profession material listing: the stock stack (20 Linen Cloth); a rare (blue) one at least blueStack
     // (AuctionHouseBot.Items.TradeGoods.BlueStackSize, 0 = stock) where the server lets it stack that far (StackSize.*).
     uint32 MaterialStackSize(uint32 quality, uint32 stockStack, uint32 serverMaxStack, uint32 blueStack);
+
+    // AuctionHouseBot.Vanilla.LiveLadder = 1: listings are priced and timed the way live players list, not all within 4% of one
+    // price for a random 1-72 hours.
+    bool LiveLadder();
+    void SetLiveLadder(bool on);   // unit tests
+
+    // The factor over the market price of one listing, drawn from the spread of live listings (`u` in [0, 1)). Stackable goods:
+    // half at the market price, 8 in 10 at most 1.3x, a tail to 3x. Gear and other single items: 3 in 10 at the market price,
+    // the middle one 1.24x, 9 in 10 at most 4.8x (suffixes and hopeful sellers), a tail to 6x.
+    float LadderFactor(bool stackable, float u);
+
+    // A listing's hours, as live players post them: 2 h / 8 h / 24 h in the shares 5 / 69 / 26 (`u` in [0, 1)).
+    uint32 LiveDurationHours(float u);
 }
 
 #endif
