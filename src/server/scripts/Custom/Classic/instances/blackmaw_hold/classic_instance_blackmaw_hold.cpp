@@ -22,20 +22,21 @@
 //
 // Live timings (Karrz1/ForeverCore 0.1.40, from Karrz's live capture of 27 November 2026, one kill each): Withermaw, Bonesnout,
 // Impaan, Bloodmane, Clawbert with the Behemoth, and Varrox take live's first casts and repeats where the capture shows them, and
-// the yells it carries. What a single kill cannot show (later repeats, the Flesh Maggots, the Unbound Spirit) stays INFERRED.
+// the yells it carries. The Flesh Maggots and the Unbound Spirit's ritual follow the same capture (ForeverCore 0.1.43). What a
+// single kill cannot show (later repeats) stays INFERRED.
 //
 // Before that capture no sniff of this dungeon existed. Every spell below is one the client ships, cast with the client's own values (the
 // damage ones are a share of the target's health, effect 165); which boss uses which comes from Wowhead's Forever
 // pages (each creature's Abilities tab) and what each fight does from the public dungeon guides (Warcraft Tavern, WoW
 // Handbook, Zockify). Timers and thresholds are INFERRED, so a sniff of the fights should replace them.
 //
-//  * Withermaw: Maul on the tank, Intimidating Roar (fear), and Flesh Maggots crawling out of the Writhing Mass.
+//  * Withermaw: Maul on the tank, Intimidating Roar (fear); Flesh Maggots drop around him all the time.
 //  * Bonesnout: each living Legashi Ritualist around him takes a quarter off the damage he takes (Profane Bulwark,
 //    -25% each: four make him untouchable); Stomp and Trample.
 //  * Impaan: a random Shadowbolt of his nineteen ("Improvised", "Impressive", "Impossible"...) and "Imps!!".
 //  * Bloodmane: Chain Lightning, Purge, two Feral Spirits; his Blackmaw Devotees join him.
-//  * Unbound Spirit: Profane Protection keeps it untouchable until Elder Bramblesnap's ritual (talk to him): three
-//    waves of corrupted spiders, wolves and a bear, then Bramblesnap's Purify lifts the protection.
+//  * Unbound Spirit: untouchable (Profane Protection) until Elder Bramblesnap has purified and broken the three Profane
+//    Totems; timed waves of spiders, wolves and a bear come out of it meanwhile.
 //  * Blackmaw Behemoth with Clawbert: Clawbert casts Lightning Bolt and Restore (heals the Behemoth to full); the
 //    Behemoth roars (Bestial Roar), whirls, and at a quarter of its health eats Clawbert and turns to Thunder Roar.
 //  * Varrox Bleakhoof: Shadow Bolt Volley, Fear, and Crimson Wrest: a player is seized and, a few seconds later,
@@ -102,6 +103,7 @@ enum ClassicBlackmawHoldSpells : uint32
     // all present in the client
     SPELL_BMH_INTIMIDATING_ROAR = 1242884,  // fear
     SPELL_BMH_MAUL = 1242907,
+    SPELL_BMH_WRITHING_MASS = 1302783,      // Withermaw: missile 1302785 summons a Flesh Maggot 5-15 y away
     SPELL_BMH_TRAMPLE = 5568,
     SPELL_BMH_STOMP = 1244416,              // damage + stun around the caster
     SPELL_BMH_PROFANE_BULWARK = 1277406,    // -25% damage taken (the Ritualists' shield)
@@ -289,38 +291,45 @@ public:
 };
 
 // ---------------------------------------------------------------------------------------------------------------------
-// Withermaw (the Festering Grotto): Maul on the tank, Intimidating Roar, and Flesh Maggots out of the Writhing Mass
-// that the tank has to pick up.
+// Withermaw (the Festering Grotto): Maul on the tank, Intimidating Roar; his Writhing Mass drops short-lived Flesh Maggots around
+// him all the time (live).
 struct classic_boss_bmh_withermaw : public ScriptedAI
 {
-    classic_boss_bmh_withermaw(Creature* creature) : ScriptedAI(creature), _summons(creature) { }
+    classic_boss_bmh_withermaw(Creature* creature) : ScriptedAI(creature) { }
 
-    enum : uint32 { EV_MAUL = 1, EV_ROAR, EV_MAGGOTS };
+    enum : uint32 { EV_MAUL = 1, EV_ROAR };
 
-    void Reset() override
-    {
-        _events.Reset();
-        _summons.DespawnAll();
-    }
+    void Reset() override { _events.Reset(); _burst = false; }
 
     void JustEngagedWith(Unit* /*who*/) override
     {
-        // live (one kill): Maul at 3.4, 15.6, 24.1, 30.2, 41.2 s; Intimidating Roar at 9.5 and 32.6 s
+        // live (Karrz's capture 27 Nov, one kill): Maul at 3.4, 15.6, 24.1, 30.2, 41.2 s; Intimidating Roar at 9.5 and 32.6 s
         _events.ScheduleEvent(EV_MAUL, 3s);
-        _events.ScheduleEvent(EV_MAGGOTS, 8s);           // INFERRED
         _events.ScheduleEvent(EV_ROAR, 9s);
     }
 
-    void JustSummoned(Creature* summon) override
+    // live: six Writhing Masses at once as he dies (cast on the killing blow, while he still lives)
+    void DamageTaken(Unit* /*attacker*/, uint32& damage, DamageEffectType /*type*/, SpellInfo const* /*spellInfo*/) override
     {
-        _summons.Summon(summon);
-        BmhAddJoins(me, summon);
+        if (_burst || damage < me->GetHealth())
+            return;
+        _burst = true;
+        for (uint8 i = 0; i < 6; ++i)
+            DoCastSelf(SPELL_BMH_WRITHING_MASS, CastSpellExtraArgs(TRIGGERED_FULL_MASK));
     }
-
-    void JustDied(Unit* /*killer*/) override { _summons.DespawnAll(); }
 
     void UpdateAI(uint32 diff) override
     {
+        // live: Writhing Mass every 2.5 s, in his fight and out of it (34 casts while the group fought Impaan nearby): a Flesh
+        // Maggot drops 5-15 y from him, and Dying Throes kills it a few seconds later (~500 spawns, ~240 deaths a live run)
+        _massTimer += diff;
+        if (_massTimer >= 2500)
+        {
+            _massTimer = 0;
+            if (me->IsInCombat() || me->SelectNearestPlayer(100.0f))
+                DoCastSelf(SPELL_BMH_WRITHING_MASS, CastSpellExtraArgs(TRIGGERED_FULL_MASK));
+        }
+
         if (!UpdateVictim())
             return;
         _events.Update(diff);
@@ -333,11 +342,6 @@ struct classic_boss_bmh_withermaw : public ScriptedAI
             {
                 case EV_MAUL: DoCastVictim(SPELL_BMH_MAUL); _events.Repeat(6s, 12s); break;
                 case EV_ROAR: DoCastSelf(SPELL_BMH_INTIMIDATING_ROAR); _events.Repeat(23s); break;
-                case EV_MAGGOTS:
-                    for (uint8 i = 0; i < 2; ++i)
-                        me->SummonCreature(NPC_BMH_FLESH_MAGGOT, me->GetRandomNearPosition(6.0f), TEMPSUMMON_CORPSE_TIMED_DESPAWN, 10s);
-                    _events.Repeat(12s, 15s);
-                    break;
                 default: break;
             }
         }
@@ -345,7 +349,8 @@ struct classic_boss_bmh_withermaw : public ScriptedAI
 
 private:
     EventMap _events;
-    SummonList _summons;
+    uint32 _massTimer = 0;
+    bool _burst = false;
 };
 
 // Bonesnout the Unbroken (Bonesnout's Thicket): every living Legashi Ritualist near him takes 25% off the damage he
@@ -551,102 +556,127 @@ private:
     SummonList _summons;
 };
 
-// Unbound Spirit (the clearing): untouchable (Profane Protection) and still until Elder Bramblesnap's ritual has run:
-// three waves of corrupted spiders, wolves and a bear, then Bramblesnap's Purify lifts the protection. Fire Nova and
-// Fireball once it fights.
+// The Unbound Spirit fight (encounter 3336) as Karrz's live capture of 27 Nov 23:32 has it (one kill, 168 s), with the
+// live logs of three more runs for the cast counts:
+//   0 s    Elder Bramblesnap: "With me, Pinguv! Let us begin the ritual!" and the encounter starts.
+//   7.6 s  his Purify (3 s cast) lands on the first Profane Totem: its Profane Protection goes and it drains (2% a second)
+//          while the group hits it. When it breaks it casts 1247916 and goes (live: no totem ever dies), and he Flame Shocks
+//          the Spirit. About 7 s later he purifies the next one (live 51.2 s and 104.5 s); totems broke at 44.6, 97.1, 147.5 s.
+//          After the first: "My magic is working, but there's more to do."; after the second: "Stay strong! We must
+//          disrupt the ritual!"
+//   The Spirit: Fire Nova every 15.7 s from 17.3 s (protected or not). Out of it come five Ethereal Spiders at 20.6 s and
+//          every 41.2 s, two Ethereal Wolves at 41.2 s and every 60.5 s, an Ethereal Bear at 60.5 s and every 100.4 s.
+//   With the third totem gone the Spirit can be hurt: Fireball every 13.4 s from 4.7 s on; Bramblesnap Frost Shocks it
+//   every 15.7 s, Flame Shocks it, and Lightning Bolts the adds.
+// INFERRED: Bramblesnap runs to each totem (Purify only reaches 15 y), the nearest totem first, a totem left alone breaks
+// after 60 s at the latest, the Lightning Bolt timer, and that the adds come out of the Spirit (live has an unseen caster).
+// The ritual starts when a player talks to Bramblesnap or comes near him (our choice, so a group of bots can start it too).
+enum BmhSpiritActions : int32
+{
+    ACTION_BMH_RITUAL_START = 1,   // Bramblesnap -> Spirit: the ritual has begun
+    ACTION_BMH_SPIRIT_FREE = 2,    // Bramblesnap -> Spirit: the last totem is gone
+    ACTION_BMH_RITUAL_STOP = 3,    // Spirit -> Bramblesnap: the group wiped or left
+    ACTION_BMH_TOTEM_BROKEN = 4,   // totem -> Bramblesnap
+    ACTION_BMH_TOTEM_BREAK = 5,    // Bramblesnap -> totem: break now (left alone too long)
+    ACTION_BMH_TOTEM_RESET = 6     // Bramblesnap -> totem: protected again
+};
+
+enum BmhBramblesnapTalk : uint8
+{
+    TALK_BRAMBLESNAP_START = 0,    // "With me, Pinguv! Let us begin the ritual!"
+    TALK_BRAMBLESNAP_TOTEM_1 = 1,  // "My magic is working, but there's more to do."
+    TALK_BRAMBLESNAP_TOTEM_2 = 2   // "Stay strong! We must disrupt the ritual!"
+};
+
+constexpr uint32 NPC_BMH_PROFANE_TOTEM = 248781;
+constexpr uint32 SPELL_BMH_TOTEM_BREAK = 1247916;      // dummy, the totem as it breaks
+constexpr uint32 SPELL_BMH_ETHEREAL_ARRIVE = 1248083;  // the adds as they come out
+constexpr uint32 SPELL_BMH_FLAME_SHOCK = 1248000;
+constexpr uint32 SPELL_BMH_FROST_SHOCK = 1248001;
+constexpr uint32 SPELL_BMH_LIGHTNING_BOLT = 1247998;
+
+// Unbound Spirit (the west room): untouchable until Elder Bramblesnap has broken the three Profane Totems.
 struct classic_boss_bmh_unbound_spirit : public ScriptedAI
 {
     classic_boss_bmh_unbound_spirit(Creature* creature) : ScriptedAI(creature), _summons(creature) { }
 
-    enum : uint32 { EV_WAVE = 1, EV_CHECK, EV_NOVA, EV_FIREBALL };
-    enum : int32 { ACTION_START_RITUAL = 1 };
+    enum : uint32 { EV_NOVA = 1, EV_SPIDERS, EV_WOLVES, EV_BEAR, EV_FIREBALL, EV_GUARD };
+
+    void JustAppeared() override
+    {
+        ScriptedAI::JustAppeared();
+        Protect();
+    }
 
     void Reset() override
     {
         _events.Reset();
         _summons.DespawnAll();
-        _wave = 0;
+        if (_ritual)
+            if (Creature* bramblesnap = me->FindNearestCreature(NPC_BMH_BRAMBLESNAP, 100.0f))
+                bramblesnap->AI()->DoAction(ACTION_BMH_RITUAL_STOP);
         _ritual = false;
-        Protect(true);
-    }
-
-    void Protect(bool on)
-    {
-        if (on)
-            DoCastSelf(SPELL_BMH_PROFANE_PROTECTION, CastSpellExtraArgs(TRIGGERED_FULL_MASK));
-        else
-            me->RemoveAurasDueToSpell(SPELL_BMH_PROFANE_PROTECTION);
-        me->SetImmuneToPC(on);
-        me->SetReactState(on ? REACT_PASSIVE : REACT_AGGRESSIVE);
+        _free = false;
+        Protect();
     }
 
     void DoAction(int32 action) override
     {
-        if (action != ACTION_START_RITUAL || _ritual || !me->IsAlive())
-            return;
-        _ritual = true;
-        _wave = 0;
-        _events.ScheduleEvent(EV_WAVE, 3s);
+        if (action == ACTION_BMH_RITUAL_START && !_ritual && me->IsAlive())
+        {
+            _ritual = true;
+            me->SetImmuneToPC(false);   // still immune to all schools: the group can not hurt it, but Fire Nova reaches them
+            std::list<Player*> players;
+            me->GetPlayerListInGrid(players, 60.0f);
+            for (Player* player : players)
+                if (player->IsAlive() && !player->IsGameMaster())
+                    me->EngageWithTarget(player);
+            _events.ScheduleEvent(EV_NOVA, 17300ms);
+            _events.ScheduleEvent(EV_SPIDERS, 20600ms);
+            _events.ScheduleEvent(EV_WOLVES, 41200ms);
+            _events.ScheduleEvent(EV_BEAR, 60500ms);
+        }
+        else if (action == ACTION_BMH_SPIRIT_FREE && _ritual && !_free)
+        {
+            _free = true;
+            me->RemoveAurasDueToSpell(SPELL_BMH_PROFANE_PROTECTION);
+            me->SetControlled(false, UNIT_STATE_ROOT);
+            me->SetReactState(REACT_AGGRESSIVE);
+            _events.ScheduleEvent(EV_FIREBALL, 4700ms);
+        }
     }
 
     void JustSummoned(Creature* summon) override
     {
         _summons.Summon(summon);
-        if (Player* player = me->SelectNearestPlayer(60.0f))
-            summon->AI()->AttackStart(player);
+        summon->CastSpell(summon, SPELL_BMH_ETHEREAL_ARRIVE, CastSpellExtraArgs(TRIGGERED_FULL_MASK));
+        if (Unit* target = SelectTarget(SelectTargetMethod::Random, 0, 60.0f, true))
+            summon->AI()->AttackStart(target);
     }
 
-    void JustEngagedWith(Unit* /*who*/) override
+    void JustDied(Unit* /*killer*/) override
     {
-        _events.ScheduleEvent(EV_FIREBALL, 3s);          // INFERRED timers
-        _events.ScheduleEvent(EV_NOVA, 10s);
+        _events.Reset();
+        _summons.DespawnAll();
     }
-
-    void JustDied(Unit* /*killer*/) override { _summons.DespawnAll(); }
 
     void UpdateAI(uint32 diff) override
     {
-        _events.Update(diff);
-
-        // the ritual runs before the fight: waves until all three are down, then the protection goes
-        while (_ritual && me->IsImmuneToPC())
+        if (!_ritual)
         {
-            uint32 ev = _events.ExecuteEvent();
-            if (!ev)
-                return;
-            if (ev == EV_WAVE)
+            // out of the fight: keep the protection on (the aura has a duration of its own in the client)
+            _guardTimer += diff;
+            if (_guardTimer >= 2000)
             {
-                ++_wave;
-                uint32 const entry = _wave == 1 ? NPC_BMH_ETHEREAL_SPIDER : _wave == 2 ? NPC_BMH_ETHEREAL_WOLF : NPC_BMH_ETHEREAL_BEAR;
-                uint8 const count = _wave == 3 ? 1 : 3;
-                for (uint8 i = 0; i < count; ++i)
-                    me->SummonCreature(entry, me->GetRandomNearPosition(12.0f), TEMPSUMMON_CORPSE_TIMED_DESPAWN, 10s);
-                _events.ScheduleEvent(EV_CHECK, 2s);
+                _guardTimer = 0;
+                Protect();
             }
-            else if (ev == EV_CHECK)
-            {
-                bool alive = false;
-                for (ObjectGuid const& guid : _summons)
-                    if (Creature* add = ObjectAccessor::GetCreature(*me, guid))
-                        if (add->IsAlive())
-                            alive = true;
-                if (alive)
-                    _events.ScheduleEvent(EV_CHECK, 2s);
-                else if (_wave < 3)
-                    _events.ScheduleEvent(EV_WAVE, 4s);
-                else
-                {
-                    if (Creature* elder = me->FindNearestCreature(NPC_BMH_BRAMBLESNAP, 60.0f))
-                        elder->CastSpell(me, SPELL_BMH_PURIFY, CastSpellExtraArgs(TRIGGERED_FULL_MASK));
-                    Protect(false);
-                    if (Player* player = me->SelectNearestPlayer(60.0f))
-                        AttackStart(player);
-                }
-            }
+            return;
         }
 
         if (!UpdateVictim())
             return;
+        _events.Update(diff);
         if (me->HasUnitState(UNIT_STATE_CASTING))
             return;
 
@@ -654,37 +684,357 @@ struct classic_boss_bmh_unbound_spirit : public ScriptedAI
         {
             switch (ev)
             {
+                case EV_NOVA:
+                    DoCastSelf(SPELL_BMH_FIRE_NOVA);
+                    _events.Repeat(15700ms);
+                    break;
+                case EV_SPIDERS:
+                    Wave(NPC_BMH_ETHEREAL_SPIDER, 5);
+                    _events.Repeat(41200ms);
+                    break;
+                case EV_WOLVES:
+                    Wave(NPC_BMH_ETHEREAL_WOLF, 2);
+                    _events.Repeat(60500ms);
+                    break;
+                case EV_BEAR:
+                    Wave(NPC_BMH_ETHEREAL_BEAR, 1);
+                    _events.Repeat(100400ms);
+                    break;
                 case EV_FIREBALL:
                     if (Unit* target = SelectTarget(SelectTargetMethod::Random, 0, 40.0f, true))
                         DoCast(target, SPELL_BMH_FIREBALL);
-                    _events.Repeat(5s, 7s);
+                    _events.Repeat(13400ms);
                     break;
-                case EV_NOVA: DoCastSelf(SPELL_BMH_FIRE_NOVA); _events.Repeat(14s, 18s); break;
                 default: break;
             }
+        }
+
+        // while protected it stands in the ritual and only casts
+        if (!_free)
+        {
+            if (!me->HasAura(SPELL_BMH_PROFANE_PROTECTION))
+                DoCastSelf(SPELL_BMH_PROFANE_PROTECTION, CastSpellExtraArgs(TRIGGERED_FULL_MASK));
         }
     }
 
 private:
+    void Wave(uint32 entry, uint8 count)
+    {
+        for (uint8 i = 0; i < count; ++i)
+            me->SummonCreature(entry, me->GetRandomNearPosition(8.0f), TEMPSUMMON_CORPSE_TIMED_DESPAWN, 10s);
+    }
+
+    // the Spirit stays out of reach (players can neither hit nor pull it) until the ritual starts
+    void Protect()
+    {
+        if (!me->IsAlive())
+            return;
+        if (!me->HasAura(SPELL_BMH_PROFANE_PROTECTION))
+            DoCastSelf(SPELL_BMH_PROFANE_PROTECTION, CastSpellExtraArgs(TRIGGERED_FULL_MASK));
+        me->SetImmuneToPC(true);
+        me->SetReactState(REACT_PASSIVE);
+        me->SetControlled(true, UNIT_STATE_ROOT);
+    }
+
     EventMap _events;
     SummonList _summons;
-    uint8 _wave = 0;
+    uint32 _guardTimer = 0;
     bool _ritual = false;
+    bool _free = false;
 };
 
-// Elder Bramblesnap (friendly, by the Unbound Spirit): talking to him starts the ritual.
+// Profane Totem: protected until Bramblesnap's Purify lands on it, then it drains and the group can hit it. It never dies:
+// at what would be the killing blow it breaks (1247916) and goes.
+struct classic_npc_blackmaw_profane_totem : public ScriptedAI
+{
+    classic_npc_blackmaw_profane_totem(Creature* creature) : ScriptedAI(creature) { }
+
+    void JustAppeared() override
+    {
+        ScriptedAI::JustAppeared();
+        Guard();
+    }
+
+    void Reset() override
+    {
+        if (!_purified)
+            Guard();
+    }
+
+    void SpellHit(WorldObject* /*caster*/, SpellInfo const* spellInfo) override
+    {
+        if (spellInfo->Id != SPELL_BMH_PURIFY || _purified || _broken)
+            return;
+        _purified = true;
+        me->RemoveAurasDueToSpell(SPELL_BMH_PROFANE_PROTECTION);
+        me->SetImmuneToPC(false);
+    }
+
+    void DamageTaken(Unit* /*attacker*/, uint32& damage, DamageEffectType /*type*/, SpellInfo const* /*spellInfo*/) override
+    {
+        if (_broken || damage < me->GetHealth())
+            return;
+        damage = me->GetHealth() > 1 ? me->GetHealth() - 1 : 0;
+        Break();
+    }
+
+    void DoAction(int32 action) override
+    {
+        if (action == ACTION_BMH_TOTEM_BREAK)
+            Break();
+        else if (action == ACTION_BMH_TOTEM_RESET)
+        {
+            _purified = false;
+            _broken = false;
+            me->RemoveAllAuras();
+            me->SetFullHealth();
+            Guard();
+        }
+    }
+
+    void UpdateAI(uint32 diff) override
+    {
+        if (_purified || _broken)
+            return;
+        _guardTimer += diff;
+        if (_guardTimer >= 2000)
+        {
+            _guardTimer = 0;
+            Guard();
+        }
+    }
+
+private:
+    void Guard()
+    {
+        if (!me->IsAlive())
+            return;
+        if (!me->HasAura(SPELL_BMH_PROFANE_PROTECTION))
+            DoCastSelf(SPELL_BMH_PROFANE_PROTECTION, CastSpellExtraArgs(TRIGGERED_FULL_MASK));
+        me->SetImmuneToPC(true);
+        me->SetReactState(REACT_PASSIVE);
+        me->SetControlled(true, UNIT_STATE_ROOT);
+    }
+
+    void Break()
+    {
+        if (_broken)
+            return;
+        _broken = true;
+        DoCastSelf(SPELL_BMH_TOTEM_BREAK, CastSpellExtraArgs(TRIGGERED_FULL_MASK));
+        me->SetImmuneToPC(true);
+        me->CombatStop(true);
+        if (Creature* bramblesnap = me->FindNearestCreature(NPC_BMH_BRAMBLESNAP, 100.0f))
+            bramblesnap->AI()->DoAction(ACTION_BMH_TOTEM_BROKEN);
+        // gone, not dead; Bramblesnap brings it back if the group wipes
+        me->DespawnOrUnsummon(1s, Seconds(7 * DAY));
+    }
+
+    uint32 _guardTimer = 0;
+    bool _purified = false;
+    bool _broken = false;
+};
+
+// Elder Bramblesnap: leads the ritual, purifies the totems one by one, then helps against the Spirit.
 struct classic_npc_bmh_bramblesnap : public ScriptedAI
 {
     classic_npc_bmh_bramblesnap(Creature* creature) : ScriptedAI(creature) { }
 
+    enum : uint32 { EV_NEXT_TOTEM = 1, EV_TOTEM_TIMEOUT, EV_FLAME_SHOCK, EV_FROST_SHOCK, EV_LIGHTNING_BOLT };
+    static constexpr uint32 PointTotem = 1;
+
+    void Reset() override
+    {
+        _events.Reset();
+        _started = false;
+        _broken = 0;
+    }
+
     bool OnGossipHello(Player* player) override
     {
         CloseGossipMenuFor(player);
-        if (Creature* spirit = me->FindNearestCreature(NPC_BMH_SPIRIT, 60.0f))
-            if (spirit->AI())
-                spirit->AI()->DoAction(classic_boss_bmh_unbound_spirit::ACTION_START_RITUAL);
+        StartRitual();
         return true;
     }
+
+    // a player who comes close starts it too
+    void MoveInLineOfSight(Unit* who) override
+    {
+        if (!_started && who->IsPlayer() && who->IsAlive() && !who->ToPlayer()->IsGameMaster() && me->IsWithinDistInMap(who, 15.0f))
+            StartRitual();
+    }
+
+    void DoAction(int32 action) override
+    {
+        switch (action)
+        {
+            case ACTION_BMH_TOTEM_BROKEN:
+                if (!_started)
+                    return;
+                _events.CancelEvent(EV_TOTEM_TIMEOUT);
+                ++_broken;
+                _events.ScheduleEvent(EV_FLAME_SHOCK, 500ms);
+                if (_broken == 1)
+                    Talk(TALK_BRAMBLESNAP_TOTEM_1);
+                else if (_broken == 2)
+                    Talk(TALK_BRAMBLESNAP_TOTEM_2);
+                if (_broken < 3)
+                    _events.ScheduleEvent(EV_NEXT_TOTEM, 3s);
+                else
+                {
+                    if (Creature* spirit = Spirit())
+                        spirit->AI()->DoAction(ACTION_BMH_SPIRIT_FREE);
+                    _events.ScheduleEvent(EV_FROST_SHOCK, 1s);
+                    _events.ScheduleEvent(EV_LIGHTNING_BOLT, 2s);
+                }
+                break;
+            case ACTION_BMH_RITUAL_STOP:
+                StopRitual();
+                break;
+            default: break;
+        }
+    }
+
+    void MovementInform(uint32 type, uint32 id) override
+    {
+        if (type != POINT_MOTION_TYPE || id != PointTotem || !_started)
+            return;
+        if (Creature* totem = ObjectAccessor::GetCreature(*me, _currentGuid))
+            me->SetFacingToObject(totem);
+        DoCastSelf(SPELL_BMH_PURIFY);
+        _events.ScheduleEvent(EV_TOTEM_TIMEOUT, 63s);
+    }
+
+    void UpdateAI(uint32 diff) override
+    {
+        if (!_started)
+            return;
+        _events.Update(diff);
+        if (me->HasUnitState(UNIT_STATE_CASTING))
+            return;
+
+        while (uint32 ev = _events.ExecuteEvent())
+        {
+            switch (ev)
+            {
+                case EV_NEXT_TOTEM:
+                    GoToNextTotem();
+                    break;
+                case EV_TOTEM_TIMEOUT:
+                    // nobody hit it: it breaks anyway
+                    if (Creature* totem = ObjectAccessor::GetCreature(*me, _currentGuid))
+                        totem->AI()->DoAction(ACTION_BMH_TOTEM_BREAK);
+                    break;
+                case EV_FLAME_SHOCK:
+                    if (Creature* spirit = Spirit())
+                        DoCast(spirit, SPELL_BMH_FLAME_SHOCK, CastSpellExtraArgs(TRIGGERED_IGNORE_POWER_COST));
+                    if (_broken >= 3)
+                        _events.Repeat(19400ms);
+                    break;
+                case EV_FROST_SHOCK:
+                    if (Creature* spirit = Spirit())
+                        DoCast(spirit, SPELL_BMH_FROST_SHOCK, CastSpellExtraArgs(TRIGGERED_IGNORE_POWER_COST));
+                    _events.Repeat(15700ms);
+                    break;
+                case EV_LIGHTNING_BOLT:
+                    if (Creature* add = NearestAdd())
+                        DoCast(add, SPELL_BMH_LIGHTNING_BOLT, CastSpellExtraArgs(TRIGGERED_IGNORE_POWER_COST));
+                    _events.Repeat(6s, 8s);
+                    break;
+                default: break;
+            }
+        }
+
+        // the Spirit is dead: the ritual is over
+        if (_broken >= 3 && !Spirit())
+        {
+            _events.Reset();
+            _started = false;
+            me->GetMotionMaster()->MoveTargetedHome();
+        }
+    }
+
+private:
+    Creature* Spirit() const
+    {
+        Creature* spirit = me->FindNearestCreature(NPC_BMH_SPIRIT, 100.0f);
+        return spirit && spirit->IsAlive() ? spirit : nullptr;
+    }
+
+    Creature* NearestAdd() const
+    {
+        for (uint32 entry : { NPC_BMH_ETHEREAL_SPIDER, NPC_BMH_ETHEREAL_WOLF, NPC_BMH_ETHEREAL_BEAR })
+            if (Creature* add = me->FindNearestCreature(entry, 40.0f))
+                return add;
+        return nullptr;
+    }
+
+    void StartRitual()
+    {
+        if (_started)
+            return;
+        Creature* spirit = Spirit();
+        if (!spirit || !spirit->HasAura(SPELL_BMH_PROFANE_PROTECTION) || spirit->IsEngaged())
+            return;
+        std::list<Creature*> totems;
+        me->GetCreatureListWithEntryInGrid(totems, NPC_BMH_PROFANE_TOTEM, 100.0f);
+        totems.remove_if([](Creature* t) { return !t->IsAlive(); });
+        if (totems.empty())
+            return;
+        _totemSpawns.clear();
+        for (Creature* t : totems)
+            _totemSpawns.push_back(t->GetSpawnId());
+        _started = true;
+        _broken = 3 - std::min<uint32>(3, uint32(totems.size()));   // a totem missing for any reason counts as broken
+        Talk(TALK_BRAMBLESNAP_START);
+        spirit->AI()->DoAction(ACTION_BMH_RITUAL_START);
+        _events.ScheduleEvent(EV_NEXT_TOTEM, 1s);
+    }
+
+    void GoToNextTotem()
+    {
+        std::list<Creature*> totems;
+        me->GetCreatureListWithEntryInGrid(totems, NPC_BMH_PROFANE_TOTEM, 100.0f);
+        Creature* next = nullptr;
+        for (Creature* t : totems)
+            if (t->IsAlive() && t->HasAura(SPELL_BMH_PROFANE_PROTECTION) && (!next || me->GetDistance(t) < me->GetDistance(next)))
+                next = t;
+        if (!next)
+        {
+            // nothing left to purify: the Spirit is open
+            _broken = 3;
+            if (Creature* spirit = Spirit())
+                spirit->AI()->DoAction(ACTION_BMH_SPIRIT_FREE);
+            _events.ScheduleEvent(EV_FROST_SHOCK, 1s);
+            _events.ScheduleEvent(EV_LIGHTNING_BOLT, 2s);
+            return;
+        }
+        _currentGuid = next->GetGUID();
+        me->GetMotionMaster()->MovePoint(PointTotem, next->GetNearPosition(5.0f, next->GetAbsoluteAngle(me)));
+    }
+
+    // the group wiped or left: the totems come back protected, and the ritual can run again
+    void StopRitual()
+    {
+        _events.Reset();
+        _started = false;
+        _broken = 0;
+        me->InterruptNonMeleeSpells(false);
+        std::list<Creature*> totems;
+        me->GetCreatureListWithEntryInGrid(totems, NPC_BMH_PROFANE_TOTEM, 100.0f);
+        for (Creature* t : totems)
+            if (t->IsAlive())
+                t->AI()->DoAction(ACTION_BMH_TOTEM_RESET);
+        for (ObjectGuid::LowType spawnId : _totemSpawns)
+            me->GetMap()->Respawn(SPAWN_TYPE_CREATURE, spawnId);
+        me->GetMotionMaster()->MoveTargetedHome();
+    }
+
+    EventMap _events;
+    ObjectGuid _currentGuid;
+    std::vector<ObjectGuid::LowType> _totemSpawns;
+    uint32 _broken = 0;
+    bool _started = false;
 };
 
 // Clawbert, the Behemoth's keeper. As Karrz's live capture of 27 Nov (one kill, encounter 3323) has it: Lightning Bolt about every
@@ -1000,6 +1350,7 @@ void AddSC_classic_instance_blackmaw_hold()
     RegisterCreatureAI(classic_boss_bmh_bloodmane);
     RegisterCreatureAI(classic_boss_bmh_unbound_spirit);
     RegisterCreatureAI(classic_npc_bmh_bramblesnap);
+    RegisterCreatureAI(classic_npc_blackmaw_profane_totem);
     RegisterCreatureAI(classic_npc_bmh_clawbert);
     RegisterCreatureAI(classic_boss_bmh_behemoth);
     RegisterCreatureAI(classic_boss_bmh_varrox);

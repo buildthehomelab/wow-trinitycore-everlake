@@ -578,10 +578,11 @@ bool Creature::InitEntry(uint32 entry, CreatureData const* data /*= nullptr*/)
     CreatureStaticFlagsHolder staticFlags = GenerateStaticFlags(m_creatureDifficulty, GetSpawnId(), GetMap()->GetDifficultyID());
     ApplyAllStaticFlags(staticFlags);
 
-    _staticFlags.ApplyFlag(CREATURE_STATIC_FLAG_NO_XP, creatureInfo->type == CREATURE_TYPE_CRITTER
+    if (creatureInfo->type == CREATURE_TYPE_CRITTER
         || IsPet()
         || IsTotem()
-        || creatureInfo->flags_extra & CREATURE_FLAG_EXTRA_NO_XP);
+        || creatureInfo->flags_extra & CREATURE_FLAG_EXTRA_NO_XP)
+        _staticFlags.ApplyFlag(CREATURE_STATIC_FLAG_NO_XP, true);
 
     // TODO: migrate these in DB
     _staticFlags.ApplyFlag(CREATURE_STATIC_FLAG_2_ALLOW_MOUNTED_COMBAT, (GetCreatureDifficulty()->TypeFlags & CREATURE_TYPE_FLAG_ALLOW_MOUNTED_COMBAT) != 0);
@@ -1041,7 +1042,15 @@ void Creature::RegenerateHealth()
     {
         float HealthIncreaseRate = sWorld->getRate(RATE_HEALTH);
 
-        addvalue = 0.015f * ((float)GetMaxHealth()) * HealthIncreaseRate;
+        // Classic 1.60 (vanilla, VMaNGOS Creature::RegenerateHealth): a player's pet heals from its spirit by its
+        // unit class (hunter pets are warriors), 4 times the per-spirit amount every 5 seconds; our tick is CREATURE_REGEN_INTERVAL.
+        // The flat 1.5% of max health a tick was 1.5 to 2 times too slow out of combat (Discord 12-18).
+        // Only pets have spirit from pet_levelstats; a charmed or summoned creature without it keeps the 1.5%.
+        if (IsPet() && GetCharmerOrOwnerGUID().IsPlayer() && GetStat(STAT_SPIRIT) > 0.0f)
+            addvalue = uint32(ClassicOCTRegenHPFromSpirit(GetClass(), GetStat(STAT_SPIRIT)) * 4.0f * HealthIncreaseRate
+                * CREATURE_REGEN_INTERVAL / float(5 * IN_MILLISECONDS) + 0.5f);
+        else
+            addvalue = 0.015f * ((float)GetMaxHealth()) * HealthIncreaseRate;
     }
     else
         addvalue = maxValue/3;
@@ -1695,6 +1704,11 @@ void Creature::UpdateLevelDependantStats()
             if (healthChangesApply && raiseAt60 && level > raiseFrom && raiseFrom < 60)
                 highLevelMod += float(raiseAt60) / 100.0f * float(std::min<uint32>(level, 60) - raiseFrom) / float(60 - raiseFrom);
             uint32 health = std::max(1u, uint32(std::round(GetHealthMod(classification) * baseHealth * classicStats->HealthMultiplier * highLevelMod)));
+            // A creature whose live Forever health modifier is known (creature_classic_stats.health_multiplier_forever, the modifier the live
+            // realm sends in its creature data) takes the Forever curve times that modifier, in raids too: live health is exactly that product
+            // (EG Link, client 71346/71427: Onyxia 1269 x 4763 = 6044247, Onyxian Warder 70 x 4365..4763, Onyxian Whelp 8.8 x 3755/3909).
+            if (classicStats->HealthMultiplierForever > 0.0f && sWorld->getBoolConfig(CONFIG_CLASSIC_FOREVER_CREATURE_HEALTH) && classicBase->HealthForever)
+                health = std::max(1u, uint32(std::round(GetHealthMod(classification) * classicBase->HealthForever * classicStats->HealthMultiplierForever)));
             SetCreateHealth(health);
             SetMaxHealth(health);
             SetHealth(health);

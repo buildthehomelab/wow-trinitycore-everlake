@@ -23,7 +23,7 @@
 // advocaite/TrinityCore#294: SMSG_WEATHER carries the 1.60 client's Weather.db2 row of the same kind and strength that has
 // WeatherXParticulate rows (checked against 1.60.1.70862: each target row has 1-3 particulate rows and the same Type),
 // not the legacy row the server keeps internally. Heavy rain and the three snows use the ids live 71037 sends (Karrz 0.1.40;
-// 586 is rain with thunder).
+// 586 is rain with thunder); clear weather and the sandstorms use the ids of the live captures of 12-01 to 12-11 (Karrz 0.1.44).
 namespace
 {
     uint32 SentWeatherId(WeatherState state)
@@ -39,7 +39,7 @@ TEST_CASE("Rain, snow, sandstorm and thunder are sent as the client's particle r
     for (auto [state, clientId] : {
         std::pair{ WEATHER_STATE_LIGHT_RAIN, 625u }, { WEATHER_STATE_MEDIUM_RAIN, 579u }, { WEATHER_STATE_HEAVY_RAIN, 580u },
         { WEATHER_STATE_LIGHT_SNOW, 628u }, { WEATHER_STATE_MEDIUM_SNOW, 629u }, { WEATHER_STATE_HEAVY_SNOW, 630u },
-        { WEATHER_STATE_LIGHT_SANDSTORM, 592u }, { WEATHER_STATE_MEDIUM_SANDSTORM, 600u }, { WEATHER_STATE_HEAVY_SANDSTORM, 602u },
+        { WEATHER_STATE_LIGHT_SANDSTORM, 598u }, { WEATHER_STATE_MEDIUM_SANDSTORM, 598u }, { WEATHER_STATE_HEAVY_SANDSTORM, 632u },
         { WEATHER_STATE_THUNDERS, 584u } })
     {
         CAPTURE(uint32(state));
@@ -47,9 +47,14 @@ TEST_CASE("Rain, snow, sandstorm and thunder are sent as the client's particle r
     }
 }
 
+TEST_CASE("Clear weather is sent as the client's row 1", "[WeatherPacket]")
+{
+    CHECK(SentWeatherId(WEATHER_STATE_FINE) == 1u);
+}
+
 TEST_CASE("Other weather ids are sent unchanged", "[WeatherPacket]")
 {
-    for (WeatherState state : { WEATHER_STATE_FINE, WEATHER_STATE_FOG, WEATHER_STATE_DRIZZLE, WEATHER_STATE_BLACKRAIN,
+    for (WeatherState state : { WEATHER_STATE_FOG, WEATHER_STATE_DRIZZLE, WEATHER_STATE_BLACKRAIN,
         WEATHER_STATE_BLACKSNOW, WeatherState(625) })
     {
         CAPTURE(uint32(state));

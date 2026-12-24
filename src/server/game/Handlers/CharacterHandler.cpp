@@ -1301,6 +1301,7 @@ void WorldSession::HandleCharCreateOpcode(WorldPackets::Character::CreateCharact
 
             // Classic 1.60: surname chosen in character creation ("Name Surname"), up to 48 characters
             std::string surname = createInfo->Surname;
+            normalizeSurname(surname);
             if (utf8length(surname) > 48)
                 surname.clear();
             if (!surname.empty())
@@ -1543,6 +1544,12 @@ void WorldSession::HandleLoadScreenOpcode(WorldPackets::Character::LoadingScreen
     if (!loadingScreenNotify.Showing && _player && _player->IsInWorld())
     {
         DiscordChannel::OnLoadingScreenDone(_player);
+
+        // Key bindings (follow-up to #513): the client puts its Classic or Enhanced movement preset back over the player's bindings
+        // after every loading screen (a teleport, a portal, an instance or battleground), not only at login, and #513's fresh time
+        // was sent only at login. The same send once the loading screen is gone: SendAccountDataTimes gives the saved bindings a
+        // fresh time, the client downloads them and keeps them over the preset.
+        SendAccountDataTimes(_player->GetGUID(), ALL_ACCOUNT_DATA_CACHE_MASK);
 
         // Message of the day (worldserver.conf Motd, .server set motd), once per login, as system messages: the client shows those
         // (it showed nothing of SMSG_MOTD sent during the login)
@@ -2318,6 +2325,7 @@ void WorldSession::HandleCharRenameCallBack(std::shared_ptr<WorldPackets::Charac
     trans->Append(stmt);
 
     // Classic 1.60: the rename dialog also sets the surname (up to 48 characters, like character creation)
+    normalizeSurname(renameInfo->NewSurname);
     if (utf8length(renameInfo->NewSurname) > 48)
         renameInfo->NewSurname.clear();
     CharacterDatabasePreparedStatement* surnameStmt = CharacterDatabase.GetPreparedStatement(CHAR_UPD_CHAR_SURNAME);
@@ -2677,6 +2685,7 @@ void WorldSession::HandleCharCustomizeCallback(std::shared_ptr<WorldPackets::Cha
         trans->Append(stmt);
 
         // Classic 1.60: the surname is edited in the same screen (up to 48 characters, like character creation)
+        normalizeSurname(customizeInfo->CharSurname);
         if (utf8length(customizeInfo->CharSurname) > 48)
             customizeInfo->CharSurname.clear();
         CharacterDatabasePreparedStatement* surnameStmt = CharacterDatabase.GetPreparedStatement(CHAR_UPD_CHAR_SURNAME);
@@ -3056,6 +3065,7 @@ void WorldSession::HandleCharRaceOrFactionChangeCallback(std::shared_ptr<WorldPa
         trans->Append(stmt);
 
         // Classic 1.60: the surname is edited in the same screen (up to 48 characters, like character creation)
+        normalizeSurname(factionChangeInfo->Surname);
         if (utf8length(factionChangeInfo->Surname) > 48)
             factionChangeInfo->Surname.clear();
         CharacterDatabasePreparedStatement* surnameStmt = CharacterDatabase.GetPreparedStatement(CHAR_UPD_CHAR_SURNAME);

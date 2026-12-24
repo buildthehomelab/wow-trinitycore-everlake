@@ -6,6 +6,7 @@
 // instead of event pushes â€” see per-handler comments for the rationale.
 
 #include "Util/SlowCall.h"
+#include "Fleet/SpiralDeaths.h"
 #include "PlayerbotV2.h"
 #include "LfgBotFill.h"
 #include "Services.h"
@@ -36,6 +37,8 @@
 #include "Fleet/CraftOrderBoard.h"
 #include "Fleet/PlayerCraftOrders.h"
 #include "Fleet/GuildOrders.h"
+#include "Session/RemoteCamp.h"
+#include "Session/RemoteSupply.h"
 #include "Fleet/BotQueueFiller.h"
 #include "Fleet/PickupGroups.h"     // the bots' own pickup groups break up at the end of their life
 #include "Fleet/JunkQuestResolver.h"
@@ -221,6 +224,8 @@ inline uint64 PackPlayerCellKey(uint32 mapId, int32 cx, int32 cy)
 }
 inline int32 PlayerCellCoord(float v) { return int32(std::floor(v / kRealPlayerCellSize)); }
 
+} // namespace
+
 // Drives any pending teleport ack on a headless bot. Real clients send
 // CMSG_MOVE_TELEPORT_ACK / CMSG_MOVE_WORLDPORT_ACK to finalize teleports;
 // without those acks the player sits in WaitingForTeleportAck forever and
@@ -290,9 +295,20 @@ void DriveTeleportAck(Player* p)
         data << int32(GameTime::GetGameTimeMS());
         WorldPackets::Movement::MoveTeleportAck ackPacket(std::move(data));
         ackPacket.Read();
+        // A ghost's teleport is its release to the graveyard: one line per release, where it was, where it was bound and where the
+        // ack left it (deadspot-1216: released ghosts were found back on their corpse seconds later).
+        bool const ghost = p->HasPlayerFlag(PLAYER_FLAGS_GHOST);
+        Position const from = p->GetPosition();
+        Position const bound(p->GetTeleportDest().Location);
         sess->HandleMoveTeleportAck(ackPacket);
+        if (ghost)
+            TC_LOG_INFO("playerbot.v2", "[release] {} ghost teleport ack: from ({:.1f},{:.1f},{:.1f}) bound for ({:.1f},{:.1f},{:.1f}), now at ({:.1f},{:.1f},{:.1f}), "
+                "teleport state {}", p->GetName(), from.GetPositionX(), from.GetPositionY(), from.GetPositionZ(), bound.GetPositionX(), bound.GetPositionY(),
+                bound.GetPositionZ(), p->GetPositionX(), p->GetPositionY(), p->GetPositionZ(), uint32(p->GetTeleportState()));
     }
 }
+
+namespace {
 
 // Recover Z when the bot has fallen below the world. Conservative on
 // purpose: we only act when the bot is more than kBelowGroundCutoff
@@ -942,7 +958,7 @@ void Module::Init()
     // The newest migration this build's queries need. run_all applies the files it finds in sql/playerbot_v2/ under the
     // SourceDirectory; a deploy whose folder lacks a newer file would start with an old schema, and every bot login would fail on
     // the missing column. Say so once, here, and stay off.
-    constexpr uint32 kRequiredCharactersMigration = 73;   // 0073_companion_owner_orders.sql (Karrz 0060): playerbot_v2_character.owner_orders
+    constexpr uint32 kRequiredCharactersMigration = 99;   // 0099_companion_formation_spacing.sql (Karrz 0083): playerbot_v2_character.formation_spacing
     if (!migrations.applied_versions(MigrationTarget::Characters).contains(kRequiredCharactersMigration))
     {
         TC_LOG_ERROR("server.loading", "[PlayerbotV2] Bot migration {} is not applied: sql/playerbot_v2/ under SourceDirectory is older "
@@ -3096,6 +3112,8 @@ void Module::OnWorldUpdate(std::chrono::milliseconds diff)
             ::Playerbot::V2::PlayerCraftOrders::Tick(GameTime::GetGameTimeMS());
             ::Playerbot::V2::GuildOrders::Tick(GameTime::GetGameTimeMS());   // "order <item> x20" from a guild member
             BotCommandParser::TickVendorRuns(GameTime::GetGameTimeMS());   // "sell junk": sells on arrival
+            ::Playerbot::V2::RemoteCamp::Tick(GameTime::GetGameTimeMS());   // the panel's "Place X Here" jobs
+            ::Playerbot::V2::RemoteSupply::Tick(GameTime::GetGameTimeMS()); // the camp supply vendor runs
         }
     }
 
@@ -3813,7 +3831,7 @@ void Module::OnPlayerLogin(Player* p)
         // archetype). Previously each ran its own SELECT of the same row -
         // three sync round trips per bot, ~120 when 40 companions log in
         // together. Stays synchronous: formation state has no not-loaded gate.
-        // Columns: [0..4] squad state (OwnerRegistry::kSquadStateColumns order, kSquadStateFieldCount),
+        // Columns: [0..6] squad state (OwnerRegistry::kSquadStateColumns order, kSquadStateFieldCount),
         // then 5 leveling target columns, then archetype_id. No row -> the same defaults
         // each consumer used when its own read came back empty.
         SLOW_CALL("bot login row read (database)");
@@ -3830,6 +3848,9 @@ void Module::OnPlayerLogin(Player* p)
         ai->set_formation_type(static_cast<FormationType>(s.formation_type));
         ai->set_formation_slot(s.formation_slot);
         ai->set_follow_distance(s.follow_distance);
+        ai->set_formation_spacing(static_cast<FormationSpacing>(s.formation_spacing));
+        if (s.spacing_yards > 0.f)
+            ai->set_spacing_yards(s.spacing_yards);
         ai->set_verbose_logging(s.owner_verbose);
         // The standing orders are an owner's: a bot with none (a world bot that once was a companion) logs in without them.
         uint8 const orders = Services::Owners().GetOwner(id).account_id != 0 ? s.owner_orders : uint8(0);
@@ -4105,6 +4126,8 @@ void Module::OnDeath(Unit* victim, Unit* killer)
         {
             const uint32 now = GameTime::GetGameTimeMS();
             vai->set_died_at_ms(now ? now : 1u);
+            if (vp->GetMap() && !vp->GetMap()->Instanceable())
+                Playerbot::V2::SpiralDeaths::Note(vp->GetGUID().GetCounter(), vp->GetMapId(), vp->GetPositionX(), vp->GetPositionY(), now);
         }
         // Open-world deaths by a creature feed the hotspot map (quest pursuit avoids places that keep killing peers).
         if (vai && killer && killer != vp && killer->GetTypeId() == TYPEID_UNIT && vp->GetMap() && !vp->GetMap()->IsDungeon()

@@ -187,6 +187,10 @@ void AuctionBotConfig::GetConfigFromFile()
     SetConfig(CONFIG_AHBOT_ITEMS_CRAFTED_MIN_STOCK, "AuctionHouseBot.Items.Crafted.MinStock", 0);
     SetConfig(CONFIG_AHBOT_ITEMS_TRADEGOODS_MIN_STOCK, "AuctionHouseBot.Items.TradeGoods.MinStock", 0);
     SetConfig(CONFIG_AHBOT_ITEMS_TRADEGOODS_BLUE_STACK, "AuctionHouseBot.Items.TradeGoods.BlueStackSize", 0);
+    SetConfig(CONFIG_AHBOT_ITEMS_COMMODITY_MIN_UNITS, "AuctionHouseBot.Items.Commodity.MinUnits", 0);
+    SetConfigMinMax(CONFIG_AHBOT_ITEMS_COMMODITY_PER_CYCLE, "AuctionHouseBot.Items.Commodity.PerCycle", 60, 1, 1000);
+    SetConfig(CONFIG_AHBOT_ITEMS_MARKET_MIN_LISTINGS, "AuctionHouseBot.Items.Market.MinListings", 0);
+    SetConfigMinMax(CONFIG_AHBOT_ITEMS_MARKET_PER_CYCLE, "AuctionHouseBot.Items.Market.PerCycle", 60, 1, 1000);
 
     SetConfig(CONFIG_AHBOT_ITEM_MIN_ITEM_LEVEL, "AuctionHouseBot.Items.ItemLevel.Min", 0);
     SetConfig(CONFIG_AHBOT_ITEM_MAX_ITEM_LEVEL, "AuctionHouseBot.Items.ItemLevel.Max", 0);

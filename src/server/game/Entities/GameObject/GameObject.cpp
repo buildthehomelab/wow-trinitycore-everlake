@@ -1916,8 +1916,22 @@ void GameObject::DespawnForPlayer(Player* seer, Seconds respawnTime)
     seer->UpdateVisibilityOf(this);
 }
 
+// Ends the channels of the players helping with a summoned ritual (a warlock's portal), see GAMEOBJECT_TYPE_RITUAL in GameObject::Use
+static void FinishRitualHelperChannels(GameObject const* ritual)
+{
+    for (ObjectGuid const& userGuid : ritual->GetUniqueUsers())
+        if (Player* user = ObjectAccessor::GetPlayer(*ritual, userGuid))
+            if (Spell const* channel = user->GetCurrentSpell(CURRENT_CHANNELED_SPELL))
+                if (ObjectGuid const* helpedRitual = std::any_cast<ObjectGuid>(&channel->m_customArg))
+                    if (*helpedRitual == ritual->GetGUID())
+                        user->FinishSpell(CURRENT_CHANNELED_SPELL);
+}
+
 void GameObject::Delete()
 {
+    if (GetGoType() == GAMEOBJECT_TYPE_RITUAL)
+        FinishRitualHelperChannels(this);
+
     SetLootState(GO_NOT_READY);
     RemoveFromOwner();
 
@@ -2419,6 +2433,38 @@ void GameObject::Respawn()
     }
 }
 
+// A herb or ore node: a chest whose lock is opened by gathering (the Herbalism or Mining skill, or a spell that opens such a lock,
+// like the Tauren Cultivation twin's key spell 1312650). Anyone who can gather it may click it; a quest item in its loot is an extra
+// drop, not a gate. Live (1.60 sniffs): Peacebloom 3724 and Silverleaf 3725, whose loot holds the quest item Root Sample 5056, show
+// dynamic flags 0x8000 like the plain herbs (no conditional interaction) to players without that quest.
+// A node with GO_FLAG_INTERACT_COND is the exception: Gloom Weed 175566, Doom Weed 176753, Incendia Agave 175928, Serpentbloom 13891
+// and others have a gathering lock as well, but are plain quest objects. The client keeps them locked until GO_DYNFLAG_LO_ACTIVATE
+// comes, so treated as herbs nobody could click them.
+static bool IsGatheringChest(GameObject const* go)
+{
+    GameObjectTemplate const* goInfo = go->GetGOInfo();
+    if (goInfo->type != GAMEOBJECT_TYPE_CHEST || go->HasFlag(GO_FLAG_INTERACT_COND))
+        return false;
+
+    LockEntry const* lock = sLockStore.LookupEntry(goInfo->GetLockId());
+    if (!lock)
+        return false;
+
+    auto isGatheringLockType = [](int32 lockType) { return lockType == LOCKTYPE_HERBALISM || lockType == LOCKTYPE_MINING; };
+    for (uint8 i = 0; i < MAX_LOCK_CASE; ++i)
+    {
+        if (lock->Type[i] == LOCK_KEY_SKILL && isGatheringLockType(lock->Index[i]))
+            return true;
+
+        if (lock->Type[i] == LOCK_KEY_SPELL)
+            if (SpellInfo const* keySpell = sSpellMgr->GetSpellInfo(lock->Index[i], DIFFICULTY_NONE))
+                for (SpellEffectInfo const& effect : keySpell->GetEffects())
+                    if (effect.IsEffect(SPELL_EFFECT_OPEN_LOCK) && isGatheringLockType(effect.MiscValue))
+                        return true;
+    }
+    return false;
+}
+
 bool GameObject::HasConditionalInteraction() const
 {
     if (GetGOInfo()->GetQuestID())
@@ -2427,7 +2473,7 @@ bool GameObject::HasConditionalInteraction() const
     if (GetGoType() != GAMEOBJECT_TYPE_AURA_GENERATOR && GetGOInfo()->GetConditionID1())
         return true;
 
-    if (sObjectMgr->IsGameObjectForQuests(GetEntry()))
+    if (sObjectMgr->IsGameObjectForQuests(GetEntry()) && !IsGatheringChest(this))
         return true;
 
     return false;
@@ -2471,6 +2517,10 @@ bool GameObject::ActivateToQuest(Player const* target) const
             // Chests become inactive while not ready to be looted
             if (getLootState() == GO_NOT_READY)
                 return false;
+
+            // a herb or ore node is not a quest object because of a quest item in its loot (see IsGatheringChest)
+            if (IsGatheringChest(this))
+                return true;
 
             // Excavation Tools also drops the item that offers quest 86613.
             // Enable the first interaction before the collection objective exists.
@@ -2909,6 +2959,12 @@ void GameObject::Use(Unit* user, bool ignoreCastInProgress /*= false*/)
             if (getLootState() != GO_ACTIVATED)
                 SetLootState(GO_ACTIVATED, player);
 
+            // A quest may ask to open or examine the chest itself (objective type GAMEOBJECT on this entry, e.g. Get the Goods
+            // 95322, Bloodsail Trunk 639870: live counts the open). Only goobers gave that credit, so such a quest stayed open.
+            // Same rule as the goober: a chest tied to a quest counts only while that quest is in progress.
+            if (!info->chest.questID || player->GetQuestStatus(info->chest.questID) == QUEST_STATUS_INCOMPLETE)
+                player->KillCreditGO(info->entry, GetGUID());
+
             // Send loot
             if (Loot* loot = GetLootForPlayer(player))
                 player->SendLoot(*loot);
@@ -3209,6 +3265,10 @@ void GameObject::Use(Unit* user, bool ignoreCastInProgress /*= false*/)
             if (user->GetTypeId() != TYPEID_PLAYER)
                 return;
 
+            // already completed, waits for its despawn
+            if (getLootState() == GO_JUST_DEACTIVATED)
+                return;
+
             Player* player = user->ToPlayer();
 
             Unit* owner = GetOwner();
@@ -3254,7 +3314,13 @@ void GameObject::Use(Unit* user, bool ignoreCastInProgress /*= false*/)
 
             if (info->ritual.animSpell)
             {
-                player->CastSpell(player, info->ritual.animSpell, true);
+                CastSpellExtraArgs animArgs(TRIGGERED_FULL_MASK);
+                // Ritual of Summoning and Ritual of Doom: the helpers channel the very spell that summoned this object. Name the object they
+                // help with, so that Spell::EffectTransmitted does not summon another one for each of them
+                if (info->ritual.animSpell == GetSpellId())
+                    animArgs.SetCustomArg(GetGUID());
+
+                player->CastSpell(player, info->ritual.animSpell, animArgs);
 
                 // for this case, summoningRitual.spellId is always triggered
                 spellArgs.TriggerFlags = TRIGGERED_FULL_MASK;
@@ -3267,6 +3333,17 @@ void GameObject::Use(Unit* user, bool ignoreCastInProgress /*= false*/)
                     spellCaster = m_ritualOwner;
 
                 spellId = info->ritual.spell;
+
+                // summon the player who was targeted when the ritual began, whoever the caster has selected by now
+                if (owner)
+                {
+                    if (Player* ritualTarget = ObjectAccessor::FindPlayer(m_ritualTargetGUID))
+                        if (ritualTarget != owner && ritualTarget->IsInSameRaidWith(owner->ToPlayer()))
+                            spellArgs.SetCustomArg(m_ritualTargetGUID);
+
+                    // tell the caster why nobody is summoned
+                    spellArgs.TriggerFlags = TriggerCastFlags(spellArgs.TriggerFlags & ~TRIGGERED_DONT_REPORT_CAST_ERROR);
+                }
 
                 if (spellId == 62330)                       // GO store nonexistent spell, replace by expected
                 {
@@ -3291,7 +3368,10 @@ void GameObject::Use(Unit* user, bool ignoreCastInProgress /*= false*/)
 
                 // can be deleted now, if
                 if (!info->ritual.ritualPersistent)
+                {
+                    FinishRitualHelperChannels(this);
                     SetLootState(GO_JUST_DEACTIVATED);
+                }
                 else
                 {
                     // reset ritual for this GO

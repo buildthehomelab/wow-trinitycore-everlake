@@ -449,7 +449,7 @@ float Player::OCTRegenMPPerSpirit() const
 }
 
 // Classic 1.60 (vanilla, VMaNGOS / TrinityCoreClassic): health per 2 second tick from spirit, out of combat
-static float ClassicOCTRegenHP(uint8 playerClass, float spirit)
+float ClassicOCTRegenHPFromSpirit(uint8 playerClass, float spirit)
 {
     float regen;
     switch (playerClass)
@@ -470,7 +470,7 @@ static float ClassicOCTRegenHP(uint8 playerClass, float spirit)
 
 float Player::OCTRegenHPPerSpirit() const
 {
-    float regen = ClassicOCTRegenHP(GetClass(), GetStat(STAT_SPIRIT));
+    float regen = ClassicOCTRegenHPFromSpirit(GetClass(), GetStat(STAT_SPIRIT));
     // The formulas are fitted to the vanilla races, the lowest of which in Spirit is the Dwarf (-1). WoW Forever's High
     // Order Skyborne (race 95) has -3 (live character sheets, 2026_11_18_00): a warrior of it gets 0 to 0.08 health a tick
     // up to level 6 and 1.3 to level 9. No race regenerates less than a Dwarf of its class and level would from its base
@@ -478,7 +478,7 @@ float Player::OCTRegenHPPerSpirit() const
     PlayerLevelInfo dwarf;
     sObjectMgr->GetPlayerLevelInfo(RACE_DWARF, GetClass(), GetLevel(), &dwarf);
     if (dwarf.stats[STAT_SPIRIT] > 0)
-        regen = std::max(regen, ClassicOCTRegenHP(GetClass(), float(dwarf.stats[STAT_SPIRIT])));
+        regen = std::max(regen, ClassicOCTRegenHPFromSpirit(GetClass(), float(dwarf.stats[STAT_SPIRIT])));
     return regen;
 }
 
@@ -523,6 +523,8 @@ void Player::UpdateAttackPowerAndDamage(bool ranged)
         {
             switch (GetClass())
             {
+                // Live Forever (hunter create blocks, levels 34-47, no buffs): ranged attack power is exactly 2 per level plus 2 per
+                // Agility minus 20 (level 40 with 221 Agility: 502); 1 per Agility minus 10 gave 291
                 case CLASS_HUNTER:
                     // vanilla and Forever: 2 ranged attack power per point of agility (wowsims/forever hunter.go, the
                     // forever-hunter wiki's Stat Mechanics page); 1 per point was the TBC+ rate
@@ -611,6 +613,32 @@ void Player::UpdateAttackPowerAndDamage(bool ranged)
     }
 }
 
+// Classic 1.60 (WoW Forever): Seal of the Crusader (21082, 20162, 20305 - 20308): "The Paladin also attacks 40% faster, but deals less damage
+// with each attack." The client data only has the 40% faster attacks (SPELL_AURA_MOD_ATTACKSPEED, which refreshes the main hand damage when
+// it comes and goes). On live the main hand's weapon damage, attack power's share included, falls by the same 1.4: white hits deal 1/1.4
+// (wowsims/forever, MIT, docs/evidence EV-0062) and so does Holy Strike's weapon part, while the strike's flat roll stays whole (EV-0273).
+// Returns the factor on the weapon damage of attType, 1 without the seal (issue #623).
+static float ClassicSealOfTheCrusaderWeaponDamageFactor(Unit const* unit, WeaponAttackType attType)
+{
+    if (attType != BASE_ATTACK)
+        return 1.0f;
+
+    float factor = 1.0f;
+    for (AuraEffect const* speed : unit->GetAuraEffectsByType(SPELL_AURA_MOD_ATTACKSPEED))
+    {
+        switch (speed->GetId())
+        {
+            case 21082: case 20162: case 20305: case 20306: case 20307: case 20308:
+                if (speed->GetAmount() > 0.0)
+                    factor *= float(100.0 / (100.0 + speed->GetAmount()));
+                break;
+            default:
+                break;
+        }
+    }
+    return factor;
+}
+
 void Player::CalculateMinMaxDamage(WeaponAttackType attType, bool normalized, bool addTotalPct, float& minDamage, float& maxDamage) const
 {
     UnitMods unitMod;
@@ -692,8 +720,11 @@ void Player::CalculateMinMaxDamage(WeaponAttackType attType, bool normalized, bo
         weaponMaxDamage = BASE_MAXDAMAGE;
     }
 
-    minDamage = ((weaponMinDamage + baseValue) * basePct + totalValue) * totalPct * versaDmgMod;
-    maxDamage = ((weaponMaxDamage + baseValue) * basePct + totalValue) * totalPct * versaDmgMod;
+    // Seal of the Crusader: less damage with each faster attack, on the weapon damage and attack power's share (see above)
+    float const sealFactor = ClassicSealOfTheCrusaderWeaponDamageFactor(this, attType);
+
+    minDamage = ((weaponMinDamage + baseValue) * sealFactor * basePct + totalValue) * totalPct * versaDmgMod;
+    maxDamage = ((weaponMaxDamage + baseValue) * sealFactor * basePct + totalValue) * totalPct * versaDmgMod;
 }
 
 void Player::UpdateBlockPercentage()
@@ -914,6 +945,10 @@ void Player::UpdateDodgePercentage()
 {
     float diminishing = 0.0f, nondiminishing = 0.0f;
     GetDodgeFromAgility(diminishing, nondiminishing);
+    // The Agility tooltip's dodge: live sends the dodge from Agility as a fraction (a level 60 rogue with 209 Agility: 0.1442, the
+    // 14.42% our rate gives; hunters 0.10-0.15, sniffs 2026-12-01 to 12-11). Never set before, so the tooltip said +0% (GitHub #60).
+    SetUpdateFieldValue(m_values.ModifyValue(&Player::m_activePlayerData).ModifyValue(&UF::ActivePlayerData::DodgePercentageFromAttribute),
+        nondiminishing / 100.0f);
     // Classic 1.60 (vanilla, VMaNGOS): base dodge of the class
     nondiminishing += GetClassicBaseCritAndDodge();
     // Classic 1.60: 0.04% per point of defense skill above / below the level maximum
@@ -981,27 +1016,29 @@ void Player::UpdateArmorPenetration(int32 amount)
 // +hit auras and gear only
 // Classic 1.60: the +hit auras (SPELL_AURA_MOD_HIT_CHANCE: Precision, Surefooted, gear) count in Unit::MeleeSpellMissChance, not here.
 // The character sheet reads UiHitModifier (GetHitModifier), UiRangedHitModifier (GetRangedHitModifier) and UiSpellHitModifier, which
-// nothing set: it showed no hit with Precision, Surefooted and +hit gear (player reports). They get the totals the combat rolls use
-// (Unit::MeleeSpellMissChance: the rating of the attack type plus every SPELL_AURA_MOD_HIT_CHANCE).
+// nothing set: it showed no hit with Precision and Surefooted (player reports). The sheet shows GetCombatRatingBonus(CR_HIT_*), which
+// the client works out from CombatRatings itself, plus these modifiers, so they carry the +hit auras only, never the rating: live
+// sends a level 60 rogue with 17 hit rating (CombatRatings 5-7) and Precision modifiers 3, 3, 0, 3 (sniffs 2026-12-02 to 12-11), and
+// with the rating in them too the sheet showed gear hit twice (GitHub #60: Beastslayer's Trident 1.6% shown as 3.2%).
 void Player::UpdateMeleeHitChances()
 {
     m_modMeleeHitChance = GetRatingBonusValue(CR_HIT_MELEE);
     SetUpdateFieldValue(m_values.ModifyValue(&Player::m_activePlayerData).ModifyValue(&UF::ActivePlayerData::UiHitModifier),
-        m_modMeleeHitChance + GetTotalAuraModifier(SPELL_AURA_MOD_HIT_CHANCE));
+        GetTotalAuraModifier(SPELL_AURA_MOD_HIT_CHANCE));
 }
 
 void Player::UpdateRangedHitChances()
 {
     m_modRangedHitChance = GetRatingBonusValue(CR_HIT_RANGED);
     SetUpdateFieldValue(m_values.ModifyValue(&Player::m_activePlayerData).ModifyValue(&UF::ActivePlayerData::UiRangedHitModifier),
-        m_modRangedHitChance + GetTotalAuraModifier(SPELL_AURA_MOD_HIT_CHANCE));
+        GetTotalAuraModifier(SPELL_AURA_MOD_HIT_CHANCE));
 }
 
 void Player::UpdateSpellHitChances()
 {
-    m_modSpellHitChance = GetTotalAuraModifier(SPELL_AURA_MOD_SPELL_HIT_CHANCE);
-    m_modSpellHitChance += GetRatingBonusValue(CR_HIT_SPELL);
-    SetUpdateFieldValue(m_values.ModifyValue(&Player::m_activePlayerData).ModifyValue(&UF::ActivePlayerData::UiSpellHitModifier), m_modSpellHitChance);
+    float spellHitFromAuras = GetTotalAuraModifier(SPELL_AURA_MOD_SPELL_HIT_CHANCE);
+    m_modSpellHitChance = spellHitFromAuras + GetRatingBonusValue(CR_HIT_SPELL);
+    SetUpdateFieldValue(m_values.ModifyValue(&Player::m_activePlayerData).ModifyValue(&UF::ActivePlayerData::UiSpellHitModifier), spellHitFromAuras);
 }
 
 void Player::UpdateExpertise(WeaponAttackType attack)

@@ -44,6 +44,7 @@ import math
 import os
 import random
 import re
+import signal
 import sys
 import threading
 import time
@@ -384,6 +385,7 @@ class ChatApi:
         self.key = key
         self.timeout = timeout
         self.up = False
+        self.noted = None          # the model listing check() last noted lacks self.model, so it is said once
         self.next_check = 0.0
         self.json_mode = True      # response_format json_object; turned off if the service refuses it
         self.no_think = True       # reasoning_effort "none": thinking models (lfm3, qwen3.5, gemma4...) answer at once instead of
@@ -411,8 +413,12 @@ class ChatApi:
             with urllib.request.urlopen(req, timeout=5) as r:
                 names = [m.get("id", "") for m in json.load(r).get("data", [])]
             self.up = True
-            if names and not any(n == self.model or n.split(":")[0] == self.model.split(":")[0] for n in names):
+            # A server listing one model (llama.cpp's llama-server, which lists it by file path) answers with it whatever
+            # name is asked for, so only a choice among several can miss. Said once per listing, not at every check.
+            missing = len(names) > 1 and not any(n == self.model or n.split(":")[0] == self.model.split(":")[0] for n in names)
+            if missing and names != self.noted:
                 log("note: %s does not list the model %s (it lists %s)" % (self.url, self.model, ", ".join(names[:8])))
+            self.noted = names if missing else None
         except (urllib.error.URLError, OSError, ValueError):
             self.up = False
         if self.up != was:
@@ -1500,8 +1506,18 @@ def main():
         time.sleep(POLL_S)
 
 
+def _stop_on_sigterm(signum, frame):
+    raise KeyboardInterrupt
+
+
 if __name__ == "__main__":
+    # In a container this runs as PID 1, and the kernel drops a signal PID 1 has no handler for: the SIGTERM a stop sends was
+    # ignored, so every container or service stop waited out its whole grace period for the SIGKILL. SIGTERM now stops it
+    # like Ctrl-C, and the exit does not wait for the worker pool's in-flight model calls (their answers have nowhere to go).
+    signal.signal(signal.SIGTERM, _stop_on_sigterm)
     try:
         main()
     except KeyboardInterrupt:
         pass
+    sys.stdout.flush()
+    os._exit(0)

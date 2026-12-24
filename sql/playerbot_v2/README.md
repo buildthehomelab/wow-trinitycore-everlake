@@ -62,6 +62,10 @@ Applied in ascending numeric order; each file records itself in
   - `0095_bot_won_item.sql` [0076] — `playerbot_v2_bot_won_item`: the equipment pieces a companion looted itself, which the live gear re-roll (`.bot regear`) leaves on
   - `0096_world_bots_off_gm_island.sql` [0080] — (characters) world bots asleep on GM Island go back to their hearthstone spot
   - `0097_world_bots_off_gm_island_again.sql` [0081] — (characters) the same, run once more after his second GM Island fix
+- Karrz1/ForeverCore 0.1.43 / 0.1.44 bots, renumbered (his number in brackets):
+  - `0098_barrens_chat.sql` [0082] — (shared DB) `suggest_barrens`: Barrens General chatter that world bots in The Barrens post alongside ike3's generic lines
+  - `0099_companion_formation_spacing.sql` [0083] — `playerbot_v2_character.formation_spacing` / `spacing_yd`: a companion's spacing order, kept across relog, `.bot call` and restart (`kRequiredCharactersMigration`)
+  - `0100_barrens_chat_more.sql` [0084] — (shared DB) more `suggest_barrens` lines
 - `9003_bot_text_pools.sql` — (shared DB) the say / party / guild chat lines that were hard-coded, moved into the text table (Karrz's 0067)
 
 ## Discipline

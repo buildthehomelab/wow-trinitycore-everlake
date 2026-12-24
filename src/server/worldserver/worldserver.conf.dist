@@ -169,6 +169,23 @@ HotfixDatabase.SynchThreads    = 1
 MaxPingTime = 30
 
 #
+#    Database.ConnectTimeout
+#        Description: Time (in seconds) a connection attempt to MySQL may take before it fails.
+#        Default:     5 - (0 - The MySQL library's default)
+
+Database.ConnectTimeout = 5
+
+#
+#    Database.OutageTime
+#        Description: Time (in seconds) the server waits for an unreachable database before it stops: a lost
+#                     connection keeps trying to reconnect, and MaxCoreStuckTime does not end a world thread
+#                     that is waiting on the database. The world freezes meanwhile and resumes where it was
+#                     when the database is back.
+#        Default:     300
+
+Database.OutageTime = 300
+
+#
 #    WorldServerPort
 #        Description: TCP port to reach the world server.
 #        Default:     8085
@@ -630,7 +647,8 @@ LogDB.Opt.ClearTime = 1209600
 
 #
 #    MaxCoreStuckTime
-#        Description: Time (in seconds) before the server is forced to crash if it is frozen.
+#        Description: Time (in seconds) before the server is forced to crash if it is frozen. A world
+#                     thread waiting on the database is given Database.OutageTime more first.
 #        Default:     60 - (Enabled, Recommended 10+)
 #                      0 - (Disabled)
 
@@ -1330,6 +1348,21 @@ Instance.BindOnEntry = 0
 #                     1 - (Enabled)
 
 Instance.PersistRaidTrash = 0
+
+#
+#    Instance.KeepDungeonProgress
+#        Description: Optional server-owner option. Dungeons without a lockout (the 5-player
+#                     dungeons) keep their progress across a server shutdown or restart: the same
+#                     instance, its killed bosses and killed creatures (until their normal respawn
+#                     time), and players who logged out inside stay where they were. Everything else
+#                     works as before: an instance still ends when it is reset, or when it unloads
+#                     after everyone has left it (Instance.UnloadDelay).
+#                     Raids with a lockout are not affected (see Instance.PersistRaidTrash).
+#                     Needs a restart to change. Turning it off forgets all kept dungeons.
+#        Default:     0 - (Disabled, Blizzlike: every restart starts all dungeons fresh)
+#                     1 - (Enabled)
+
+Instance.KeepDungeonProgress = 0
 
 #
 #    Instance.AhnQirajGatesOpen
@@ -4330,6 +4363,16 @@ AuctionHouseBot.Vanilla.MarketPrices.Scale = 1
 
 AuctionHouseBot.Vanilla.MarketPrices.Only = 0
 
+#    AuctionHouseBot.Vanilla.LiveLadder
+#       Description: Price and time the bot's listings of items with a market price the way players list: a ladder over
+#                    the market price (stackable goods mostly at it with a tail up to 3x, gear from the market price to
+#                    several times it) instead of all within 4% of it, and for 2, 8 or 24 hours (5, 69 and 26 in 100)
+#                    instead of AuctionHouseBot.MinTime..MaxTime.
+#       Default:     0 - (Disabled)
+#                    1 - (Enabled)
+
+AuctionHouseBot.Vanilla.LiveLadder = 0
+
 #
 #    AuctionHouseBot.Alliance.Items.Amount.Ratio
 #       Description: Enable/Disable (disabled if 0) the part of AHBot that puts items up for auction on Alliance AH
@@ -4441,6 +4484,36 @@ AuctionHouseBot.Items.TradeGoods.MinStock = 0
 #       Default:     0 - (Disabled, stock stack)
 
 AuctionHouseBot.Items.TradeGoods.BlueStackSize = 0
+
+#    AuctionHouseBot.Items.Commodity.MinUnits
+#       Description: Keep every stackable trade good and reagent of the pool that has a market price (cloth, ore, bars,
+#                    leather, herbs, dust; AuctionHouseBot.Vanilla.MarketPrices) at this many units or more, in stacks of up to 20,
+#                    at the market price. The random fill tops up a quality and class share with any item of it, so a
+#                    trade good bought out comes back only by chance. Items with nothing on sale are refilled first.
+#       Default:     0 - (Disabled)
+
+AuctionHouseBot.Items.Commodity.MinUnits = 0
+
+#    AuctionHouseBot.Items.Commodity.PerCycle
+#       Description: At most this many posts per seller pass for AuctionHouseBot.Items.Commodity.MinUnits.
+#       Default:     60
+
+AuctionHouseBot.Items.Commodity.PerCycle = 60
+
+#    AuctionHouseBot.Items.Market.MinListings
+#       Description: Keep every other item of the pool that has a market price (gear, recipes, consumables...) listed at
+#                    least this many times, so everything players trade is on sale at once, as on a live realm. Items with
+#                    nothing on sale are listed first. The seller writes how many market-priced items are on sale every
+#                    10 minutes whatever this is set to.
+#       Default:     0 - (Disabled)
+
+AuctionHouseBot.Items.Market.MinListings = 0
+
+#    AuctionHouseBot.Items.Market.PerCycle
+#       Description: At most this many posts per seller pass for AuctionHouseBot.Items.Market.MinListings.
+#       Default:     60
+
+AuctionHouseBot.Items.Market.PerCycle = 60
 
 #
 #    AuctionHouseBot.Bind.*
@@ -4697,7 +4770,8 @@ AuctionHouseBot.Class.Container.ItemLevel.Max = 0
 
 #
 #    AuctionHouseBot.forceIncludeItems
-#       Description: Include these items and ignore ALL filters
+#       Description: Include these items and ignore ALL filters. Each is kept listed at least once, also in a class
+#                    whose AuctionHouseBot.Class.* weight is 0.
 #                    List of ids with delimiter ','
 #       Default:     ""
 
@@ -5410,7 +5484,10 @@ Classic.AdventureGuide = 0
 #    Classic.OpcodeGroupShift
 #        Description: Client 1.60.1.70291 numbers the message groups one higher than 70245 (and changed some packet and
 #                     update field layouts). -1 picks it from the realm's game build (realmlist.gamebuild >= 70291).
-#        Default:     -1 - (From the realm build)
+#                     A realm with gamebuild 0 serves any client build: it always uses the newest numbering, because
+#                     SMSG_AUTH_CHALLENGE is sent before CMSG_AUTH_SESSION says which build connected (70291+ clients
+#                     accept that; older ones cannot finish the handshake).
+#        Default:     -1 - (From the realm build; gamebuild 0: 70291+)
 #                      0 - (70245 and older)
 #                      1 - (70291 and newer)
 
@@ -5514,10 +5591,21 @@ Classic.OfficialFeatureFlags = 1
 #        Description: Vanilla mount rules: no mounting indoors (buildings, caves), walking indoors dismounts, and no mounting
 #                     in the Warsong Gulch start rooms while the doors are closed. The indoor test uses the WMO flags of
 #                     the vmaps (needs vmap.enableLOS).
-#        Default:     1 - (Enabled)
+#        Default:     1 - (Enabled, Vanilla Behaviour - Refused Indoors)
 #                     0 - (Disabled)
 
 Classic.MountIndoorsRules = 1
+
+#    Classic.ShapeshiftIndoorsRules
+#        Description: Vanilla shapeshift rules: refuse shapeshift forms (Travel Form, Bear Form, Cat Form,
+#                     Aquatic Form, Ghost Wolf, etc.) indoors like mounts. Travel Form carries
+#                     SPELL_ATTR0_ONLY_OUTDOORS in the client data and is normally refused indoors.
+#                     Set to 0 to allow shapeshifting indoors. Works with Classic.MountIndoorsRules:
+#                     mounts are still controlled by their own setting.
+#        Default:     1 - (Enabled, Vanilla Behaviour - Refused Indoors)
+#                     0 - (Disabled)
+
+Classic.ShapeshiftIndoorsRules = 1
 
 #    Classic.SecuredBagSlotsForAll
 #        Description: Every account gets the 4 extra backpack slots (and no "attach an Authenticator" prompt) that the

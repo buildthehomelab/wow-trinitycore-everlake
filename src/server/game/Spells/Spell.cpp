@@ -46,6 +46,7 @@
 #include "Log.h"
 #include "Loot.h"
 #include "LootMgr.h"
+#include "LossOfControl.h"
 #include "MotionMaster.h"
 #include "ObjectAccessor.h"
 #include "ObjectMgr.h"
@@ -1708,8 +1709,13 @@ void Spell::SelectImplicitDestDestTargets(SpellEffectInfo const& spellEffectInfo
         case TARGET_DEST_DEST:
             break;
         case TARGET_DEST_DEST_GROUND:
-            dest._position.m_positionZ = m_caster->GetMapHeight(dest._position.GetPositionX(), dest._position.GetPositionY(), dest._position.GetPositionZ());
+        {
+            // keep the original height when no ground is found below the destination
+            float groundZ = m_caster->GetMapHeight(dest._position.GetPositionX(), dest._position.GetPositionY(), dest._position.GetPositionZ());
+            if (groundZ > INVALID_HEIGHT)
+                dest._position.m_positionZ = groundZ;
             break;
+        }
         case TARGET_DEST_DEST_TARGET_TOWARDS_CASTER:
         {
             float dist = spellEffectInfo.CalcRadius(m_caster, targetIndex).Max;
@@ -2026,6 +2032,16 @@ void Spell::SelectImplicitLineTargets(SpellEffectInfo const& spellEffectInfo, Sp
     }
 }
 
+// SPELL_EFFECT_SUMMON_PLAYER: the player a completed ritual names (GameObject::Use), else the caster's target
+static ObjectGuid GetSummonedPlayerGUID(Spell const* spell, Player const* caster)
+{
+    if (spell->GetSpellInfo()->HasEffect(SPELL_EFFECT_SUMMON_PLAYER))
+        if (ObjectGuid const* ritualTarget = std::any_cast<ObjectGuid>(&spell->m_customArg))
+            return *ritualTarget;
+
+    return caster->GetTarget();
+}
+
 void Spell::SelectEffectTypeImplicitTargets(SpellEffectInfo const& spellEffectInfo)
 {
     // special case for SPELL_EFFECT_SUMMON_RAF_FRIEND and SPELL_EFFECT_SUMMON_PLAYER, queue them on map for later execution
@@ -2033,9 +2049,9 @@ void Spell::SelectEffectTypeImplicitTargets(SpellEffectInfo const& spellEffectIn
     {
         case SPELL_EFFECT_SUMMON_RAF_FRIEND:
         case SPELL_EFFECT_SUMMON_PLAYER:
-            if (m_caster->GetTypeId() == TYPEID_PLAYER && !m_caster->ToPlayer()->GetTarget().IsEmpty())
+            if (m_caster->GetTypeId() == TYPEID_PLAYER)
             {
-                WorldObject* target = ObjectAccessor::FindPlayer(m_caster->ToPlayer()->GetTarget());
+                WorldObject* target = ObjectAccessor::FindPlayer(GetSummonedPlayerGUID(this, m_caster->ToPlayer()));
                 CallScriptObjectTargetSelectHandlers(target, spellEffectInfo.EffectIndex, SpellImplicitTargetInfo());
 
                 // scripts may modify the target - recheck
@@ -2048,17 +2064,22 @@ void Spell::SelectEffectTypeImplicitTargets(SpellEffectInfo const& spellEffectIn
                     if (player->IsImmunedToSpellEffect(m_spellInfo, spellEffectInfo, nullptr))
                         return;
 
-                    target->GetMap()->AddFarSpellCallback([spell = this, &spellEffectInfo, targetGuid = target->GetGUID()](Map* map)
+                    // the callback runs after the map updates: an instant spell is finished and deleted by then, so it must not be used there
+                    target->GetMap()->AddFarSpellCallback([spellInfo = m_spellInfo, &spellEffectInfo, casterGuid = m_caster->GetGUID(), targetGuid = target->GetGUID()](Map* map)
                     {
                         Player* player = ObjectAccessor::GetPlayer(map, targetGuid);
-                        if (!player)
+                        Player* caster = ObjectAccessor::FindPlayer(casterGuid);
+                        if (!player || !caster)
                             return;
 
                         // check immunity again in case it changed during update
-                        if (player->IsImmunedToSpellEffect(spell->GetSpellInfo(), spellEffectInfo, nullptr))
+                        if (player->IsImmunedToSpellEffect(spellInfo, spellEffectInfo, nullptr))
                             return;
 
-                        spell->HandleEffects(player, nullptr, nullptr, nullptr, spellEffectInfo, SPELL_EFFECT_HANDLE_HIT_TARGET);
+                        if (spellEffectInfo.Effect == SPELL_EFFECT_SUMMON_PLAYER)
+                            player->SendSummonRequestFrom(caster);
+                        else
+                            caster->CastSpell(player, spellEffectInfo.TriggerSpell, true);
                     });
                 }
             }
@@ -3292,6 +3313,45 @@ SpellMissInfo Spell::PreprocessSpellHit(Unit* unit, TargetInfo& hitInfo)
         else
             hitInfo.AuraDuration = Aura::CalcMaxDuration(m_spellInfo, origCaster, &m_powerCost);
 
+        // Giosys: Cone of Cold's limited-target bonus parameters are stored
+        // in the highest rank and shared by all five ranks.
+        if ((m_spellInfo->Id == 120 ||
+             m_spellInfo->Id == 8492 ||
+             m_spellInfo->Id == 10159 ||
+             m_spellInfo->Id == 10160 ||
+             m_spellInfo->Id == 10161) &&
+            !m_spellValue->Duration &&
+            hitInfo.AuraDuration > 0 &&
+            (hitInfo.EffectMask & (1 << EFFECT_0)))
+        {
+            SpellInfo const* bonusInfo =
+                sSpellMgr->GetSpellInfo(10161, GetCastDifficulty());
+
+            if (bonusInfo && bonusInfo->GetEffects().size() > EFFECT_4 &&
+                m_spellInfo->GetEffect(EFFECT_0).ApplyAuraName == SPELL_AURA_MOD_DECREASE_SPEED)
+            {
+                SpellEffectInfo const& count = bonusInfo->GetEffect(EFFECT_2);
+                SpellEffectInfo const& bonus = bonusInfo->GetEffect(EFFECT_3);
+                SpellEffectInfo const& duration = bonusInfo->GetEffect(EFFECT_4);
+
+                if (count.IsEffect(SPELL_EFFECT_DUMMY) &&
+                    bonus.IsEffect(SPELL_EFFECT_DUMMY) &&
+                    duration.IsEffect(SPELL_EFFECT_DUMMY))
+                {
+                    int32 const targetLimit = static_cast<int32>(count.BasePoints);
+                    int32 const targetIndex =
+                        GetUnitTargetIndexForEffect(unit->GetGUID(), EFFECT_0);
+
+                    if (targetIndex >= 0 && targetIndex < targetLimit &&
+                        bonus.BasePoints < 0.0f && duration.BasePoints > 0.0f)
+                    {
+                        hitInfo.AuraBasePoints[EFFECT_0] += bonus.BasePoints;
+                        hitInfo.AuraDuration += static_cast<int32>(duration.BasePoints * 1000.0f);
+                    }
+                }
+            }
+        }
+
         // Classic: a passive aura put on by an item lasts while the item is worn, even if its spell has a duration. The Green Tower's
         // equip spell 18097 (1% on being struck -> 17154) has a 30 s duration in the client data, so it fell off 30 s after equipping
         // and the shield never procced again (row 681, greentower-1211 r2). vMaNGOS makes the same aura permanent (SpellAuraHolder,
@@ -3396,7 +3456,13 @@ void Spell::DoSpellEffectHit(Unit* unit, SpellEffectInfo const& spellEffectInfo,
                     }
 
                     if (refresh)
+                    {
                         hitInfo.HitAura->AddStaticApplication(unit, aura_effmask);
+                        // Classic 1.60: a refreshed crowd-control aura restarts the loss-of-control alert with its new time (a new
+                        // aura sends it from Unit::_ApplyAura; here the duration above already has diminishing returns in it)
+                        if (AuraApplication const* aurApp = hitInfo.HitAura->GetApplicationOfTarget(unit->GetGUID()))
+                            LossOfControl::SendAuraUpdate(aurApp, aurApp->GetEffectMask());
+                    }
                 }
             }
             else
@@ -6184,8 +6250,16 @@ SpellCastResult Spell::CheckCast(bool strict, int32* param1 /*= nullptr*/, int32
 
     if (m_caster->GetTypeId() == TYPEID_PLAYER && VMAP::VMapFactory::createOrGetVMapManager()->isLineOfSightCalcEnabled())
     {
+        // Classic.ShapeshiftIndoorsRules: default 1 (enabled/restrict) keeps Vanilla behaviour,
+        // shapeshift forms are refused indoors; 0 allows them indoors
+        bool const allowShapeshiftIndoors = !sWorld->getBoolConfig(CONFIG_CLASSIC_SHAPESHIFT_INDOORS_RULES);
+        // Shapeshift spells either apply SPELL_AURA_MOD_SHAPESHIFT directly (Bear Form, Cat Form, …)
+        // or are dummy spells like Travel Form (783) that carry stance requirements instead
+        bool const isShapeshiftSpell = m_spellInfo->HasAura(SPELL_AURA_MOD_SHAPESHIFT) ||
+            (m_spellInfo->Stances | m_spellInfo->StancesNot) != 0;
         if (m_spellInfo->HasAttribute(SPELL_ATTR0_ONLY_OUTDOORS) &&
-            !m_caster->IsOutdoors())
+            !m_caster->IsOutdoors() &&
+            !(allowShapeshiftIndoors && isShapeshiftSpell))
             return SPELL_FAILED_ONLY_OUTDOORS;
 
         if (m_spellInfo->HasAttribute(SPELL_ATTR0_ONLY_INDOORS) &&
@@ -6777,8 +6851,12 @@ SpellCastResult Spell::CheckCast(bool strict, int32* param1 /*= nullptr*/, int32
                 if (creature->HasUnitFlag3(UNIT_FLAG3_ALREADY_SKINNED) && !creature->IsSkinnedBy(m_caster->ToPlayer()))
                     return SPELL_FAILED_TARGET_UNSKINNABLE;
 
-                Loot* loot = creature->GetLootForPlayer(m_caster->ToPlayer());
-                if (loot && (!loot->isLooted() || loot->loot_type == LOOT_SKINNING))
+                Player* skinner = m_caster->ToPlayer();
+                Loot* loot = creature->GetLootForPlayer(skinner);
+                // Loot only bots may take (a party bot's own quest drop, a world bot's kill it never looted) does not hold up a player's
+                // skinning; once skinned, that loot is gone as with any skinned corpse. A bot skinning still waits for every share.
+                bool const skinnerIsBot = skinner->GetSession() && skinner->GetSession()->IsBot();
+                if (loot && (loot->loot_type == LOOT_SKINNING || !(skinnerIsBot ? loot->isLooted() : loot->IsLootedExceptBotShares())))
                     return SPELL_FAILED_TARGET_NOT_LOOTED;
 
                 break;
@@ -6990,15 +7068,16 @@ SpellCastResult Spell::CheckCast(bool strict, int32* param1 /*= nullptr*/, int32
                 if (m_caster->GetTypeId() != TYPEID_PLAYER)
                     return SPELL_FAILED_BAD_TARGETS;
 
-                if (!m_caster->ToPlayer()->GetTarget())
-                    return SPELL_FAILED_BAD_TARGETS;
-
-                Player* target = ObjectAccessor::FindPlayer(m_caster->ToPlayer()->GetTarget());
+                Player* target = ObjectAccessor::FindPlayer(GetSummonedPlayerGUID(this, m_caster->ToPlayer()));
                 if (!target || m_caster->ToPlayer() == target || (!target->IsInSameRaidWith(m_caster->ToPlayer()) && m_spellInfo->Id != 48955)) // refer-a-friend spell
                     return SPELL_FAILED_BAD_TARGETS;
 
                 if (target->HasSummonPending())
                     return SPELL_FAILED_SUMMON_PENDING;
+
+                for (AreaTableEntry const* area = sAreaTableStore.LookupEntry(m_caster->GetAreaId()); area; area = sAreaTableStore.LookupEntry(area->ParentAreaID))
+                    if (area->GetFlags().HasFlag(AreaFlags::NoPlayerSummoning))
+                        return SPELL_FAILED_NOT_HERE;
 
                 // check if our map is dungeon
                 if (InstanceMap const* map = m_caster->GetMap()->ToInstanceMap())
