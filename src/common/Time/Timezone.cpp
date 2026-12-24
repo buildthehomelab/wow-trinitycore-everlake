@@ -74,6 +74,7 @@ std::chrono::time_zone const* GetCurrentZone()
     }();
     return zone;
 }
+#endif
 
 #if TRINITY_PLATFORM == TRINITY_PLATFORM_WINDOWS
 // Local time offset from the C runtime, used where the time zone database is not available
