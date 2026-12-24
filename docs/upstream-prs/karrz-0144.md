@@ -19,6 +19,11 @@ Merged as git history on 23 December 2026 from merge base da0b263600 (0.1.42.1):
 - **Bot migrations:** his 0082, 0083, 0084 are our 0098, 0099, 0100.
 - **hotfix_data ids:** 21xxxxx moved up by 2000000 as before; `2026_12_20_60` and `2026_12_23_60` by 2030000 (4169000-4169999,
   4171000-4171999), clear of our 4150000-4155527.
+- **Our 16 December live file runs first now:** `2026_12_16_10_hotfixes_forever_live_hotfixes_71427_2.sql` is renamed to
+  `2026_12_11_50_...`. Karrz's files of 12-15 December hold newer values for the same items (235 raid items at item level 68-72, ours
+  had 65). On an existing realm his files run after ours either way; on a new one the old name undid them. The updater sees the same
+  hash and only renames its entry.
+- **Client key 8345** (`2026_12_23_61`): live sends its real bytes since build 71619 and no Karrz file has it.
 - **`.lazy`:** his `2026_12_03_00_auth_command_lazy.sql` (permission 1005) is left out: 1005 is our `.profession`, `.lazy` is 1007.
   `2026_12_14_95` (build 71427) is left out too, our `2026_12_15_00` has it.
 - **Item charges:** read by the effect's index. This replaces our legacy slot rule (advocaite #301) and its test: the 71346 and later

@@ -3,3 +3,6 @@
 -- does nothing on an empty table, but some rows are inserted. They go again here, with the backup tables those files leave behind.
 -- Safe to run again.
 DELETE FROM `creature_classic_melee`;
+DROP TABLE IF EXISTS `creature_classic_melee_backup_1219`;
+DROP TABLE IF EXISTS `creature_classic_melee_backup_owc1219`;
+DROP TABLE IF EXISTS `creature_classic_melee_backup_owcband`;
