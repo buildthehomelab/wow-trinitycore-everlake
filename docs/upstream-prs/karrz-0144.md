@@ -24,6 +24,7 @@ Merged as git history on 23 December 2026 from merge base da0b263600 (0.1.42.1):
   had 65). On an existing realm his files run after ours either way; on a new one the old name undid them. The updater sees the same
   hash and only renames its entry.
 - **Client key 8345** (`2026_12_23_61`): live sends its real bytes since build 71619 and no Karrz file has it.
+- **Thera Duskwhisper (268606):** the world import and Karrz both place her; `2026_12_23_99` keeps the import's spawn.
 - **`.lazy`:** his `2026_12_03_00_auth_command_lazy.sql` (permission 1005) is left out: 1005 is our `.profession`, `.lazy` is 1007.
   `2026_12_14_95` (build 71427) is left out too, our `2026_12_15_00` has it.
 - **Item charges:** read by the effect's index. This replaces our legacy slot rule (advocaite #301) and its test: the 71346 and later
